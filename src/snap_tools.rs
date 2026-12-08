@@ -113,7 +113,56 @@ pub struct Session {
 
 impl Session {
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
-        self.tool.frame(ui, &self.backdrop)
+        use crate::settings::Action;
+        let (title, hint) = match self.action {
+            Action::Magnifier => (
+                "Lupa",
+                "Mova o ponteiro para ampliar. Clique ou pressione Esc para sair.",
+            ),
+            Action::ColorPicker => (
+                "Conta-gotas",
+                "Clique em um pixel para escolher a cor. Esc cancela a seleção.",
+            ),
+            Action::Crosshair => (
+                "Mira",
+                "Mova o ponteiro. Ctrl+Shift+P pausa a mira; Esc fecha.",
+            ),
+            Action::Ruler => (
+                "Régua",
+                "Arraste para mover. Puxe as pontas para medir; Esc fecha.",
+            ),
+            _ => unreachable!("screen tools only"),
+        };
+        let w = (ui.size().x - 32.0).min(740.0).max(0.0);
+        let header = Rect::new(16.0, 16.0, w, 76.0);
+        let back = Rect::new(header.x + w - 138.0, header.y + 14.0, 122.0, 36.0);
+        if header.contains(ui.mouse) && back.contains(ui.mouse) && ui.pressed {
+            return false;
+        }
+        // The instruction panel is not a pixel-selection or ruler-drag target.
+        let pointer = (ui.pressed, ui.down, ui.released);
+        if header.contains(ui.mouse) {
+            ui.pressed = false;
+            ui.down = false;
+            ui.released = false;
+        }
+        let keep = self.tool.frame(ui, &self.backdrop);
+        (ui.pressed, ui.down, ui.released) = pointer;
+        let t = ui.theme;
+        ui.round_rect(header.x, header.y, w, header.h, 8.0, t.panel);
+        ui.rect(header.x, header.y + 12.0, 3.0, header.h - 24.0, t.accent);
+        ui.text(title, 32.0, 38.0, 18.0, t.text);
+        let badge_x = 32.0 + ui.text_width(title, 18.0) + 18.0;
+        if badge_x + 120.0 < back.x {
+            ui.text("Imagem congelada", badge_x, 38.0, 12.0, t.dim);
+        }
+        let mut end = hint.len();
+        while end > 0 && ui.text_width(&hint[..end], 13.0) > w - 32.0 {
+            end = hint[..end].char_indices().next_back().map_or(0, |(i, _)| i);
+        }
+        ui.text(&hint[..end], 32.0, 72.0, 13.0, t.dim);
+        ui.button(back.x, back.y, back.w, back.h, "Voltar à barra", false);
+        keep
     }
 }
 
@@ -135,11 +184,4 @@ pub fn vk_down(vk: i32) -> bool {
         _ => return false,
     };
     is_key_down(key)
-}
-
-/// Dim the picture and show the hint bar every tool has at the top-left.
-pub fn hint_bar(ui: &Ui, text: &str) {
-    let w = ui.text_width(text, 15.0) + 40.0;
-    ui.round_rect(18.0, 16.0, w, 38.0, 8.0, Color::new(0.03, 0.05, 0.08, 0.92));
-    ui.text(text, 34.0, 35.0, 15.0, WHITE);
 }

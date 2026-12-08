@@ -651,7 +651,7 @@ unsafe fn run_loop(mut lens: Lens, cfg: &MagnifierConfig, stop: &AtomicBool) {
 pub mod snap {
     use super::*;
     use crate::settings::Settings;
-    use crate::snap_tools::{hint_bar, Backdrop, Tool};
+    use crate::snap_tools::{Backdrop, Tool};
     use crate::ui::Ui;
     use macroquad::math::Rect;
     use macroquad::miniquad::{UniformDesc, UniformType};
@@ -886,7 +886,6 @@ void main() {
                     }
                 }
             }
-            hint_bar(ui, "Lupa • clique ou Esc para fechar");
             true
         }
 

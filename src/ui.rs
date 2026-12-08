@@ -25,32 +25,32 @@ pub fn rgb(r: u8, g: u8, b: u8) -> Color {
 impl Theme {
     pub fn dark() -> Theme {
         Theme {
-            bg: rgb(18, 22, 30),
-            panel: rgb(27, 33, 45),
-            panel2: rgb(36, 44, 60),
-            text: rgb(232, 238, 247),
-            dim: rgb(140, 152, 172),
-            accent: rgb(45, 212, 191),
-            accent_text: rgb(8, 30, 28),
-            border: rgb(52, 62, 82),
-            hover: rgb(48, 60, 82),
-            danger: rgb(248, 113, 113),
-            ok: rgb(74, 222, 128),
+            bg: rgb(24, 28, 27),
+            panel: rgb(32, 37, 35),
+            panel2: rgb(42, 49, 46),
+            text: rgb(239, 243, 240),
+            dim: rgb(167, 181, 173),
+            accent: rgb(79, 197, 132),
+            accent_text: rgb(16, 39, 25),
+            border: rgb(79, 93, 85),
+            hover: rgb(58, 72, 64),
+            danger: rgb(255, 139, 147),
+            ok: rgb(105, 212, 149),
         }
     }
     pub fn light() -> Theme {
         Theme {
-            bg: rgb(240, 243, 248),
+            bg: rgb(241, 244, 241),
             panel: rgb(255, 255, 255),
-            panel2: rgb(229, 234, 243),
-            text: rgb(22, 30, 46),
-            dim: rgb(98, 110, 130),
-            accent: rgb(13, 148, 136),
+            panel2: rgb(230, 236, 231),
+            text: rgb(28, 39, 32),
+            dim: rgb(82, 100, 89),
+            accent: rgb(20, 118, 66),
             accent_text: rgb(255, 255, 255),
-            border: rgb(205, 212, 225),
-            hover: rgb(214, 224, 240),
-            danger: rgb(220, 38, 38),
-            ok: rgb(22, 163, 74),
+            border: rgb(159, 177, 164),
+            hover: rgb(209, 223, 213),
+            danger: rgb(184, 32, 48),
+            ok: rgb(20, 118, 66),
         }
     }
 }
@@ -110,6 +110,7 @@ pub struct Ui {
     tip: Option<(String, Vec2)>,
     hover_since: f64,
     hover_id: u64,
+    hover_seen: bool,
     bs_since: f64,
     pub time: f64,
     pub consumed: bool,
@@ -137,6 +138,7 @@ impl Ui {
             tip: None,
             hover_since: 0.0,
             hover_id: 0,
+            hover_seen: false,
             bs_since: 0.0,
             time: 0.0,
             consumed: false,
@@ -163,6 +165,7 @@ impl Ui {
         self.wheel = mouse_wheel().1;
         self.time = get_time();
         self.tip = None;
+        self.hover_seen = false;
         self.consumed = false;
     }
 
@@ -303,9 +306,10 @@ impl Ui {
     }
 
     fn tooltip(&mut self, id: u64, hov: bool, tip: &str, x: f32, y: f32, h: f32) {
-        if !hov {
+        if !hov || self.down {
             return;
         }
+        self.hover_seen = true;
         if self.hover_id != id {
             self.hover_id = id;
             self.hover_since = self.time;
@@ -316,21 +320,54 @@ impl Ui {
     }
 
     pub fn button(&mut self, x: f32, y: f32, w: f32, h: f32, label: &str, primary: bool) -> bool {
-        let hov = self.hovered(x, y, w, h);
+        self.button_enabled(x, y, w, h, label, primary, true)
+    }
+
+    fn control_fill(&self, selected: bool, hovered: bool) -> Color {
         let t = self.theme;
-        let bg = if primary {
-            if hov {
-                t.accent.with_alpha_blend(0.85)
-            } else {
-                t.accent
-            }
-        } else if hov {
-            t.hover
+        match (selected, hovered, self.down) {
+            (true, true, true) => blend(t.accent, t.text, 0.20),
+            (true, true, false) => blend(t.accent, t.text, 0.10),
+            (true, false, _) => t.accent,
+            (false, true, true) => blend(t.hover, t.text, 0.12),
+            (false, true, false) => t.hover,
+            (false, false, _) => t.panel2,
+        }
+    }
+
+    fn button_enabled(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        label: &str,
+        primary: bool,
+        enabled: bool,
+    ) -> bool {
+        let hov = enabled && self.hovered(x, y, w, h);
+        let t = self.theme;
+        let bg = if enabled {
+            self.control_fill(primary, hov)
         } else {
             t.panel2
         };
-        self.round_rect(x, y, w, h, 5.0, bg);
-        let fg = if primary { t.accent_text } else { t.text };
+        let border = if primary && enabled {
+            bg
+        } else if hov {
+            t.dim
+        } else {
+            t.border
+        };
+        self.round_rect(x, y, w, h, 5.0, border);
+        self.round_rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, 4.0, bg);
+        let fg = if !enabled {
+            t.dim
+        } else if primary {
+            t.accent_text
+        } else {
+            t.text
+        };
         self.text_c(label, x + w / 2.0, y + h / 2.0, 13.0, fg);
         hov && self.pressed
     }
@@ -349,10 +386,8 @@ impl Ui {
         let id = (x as u64) << 20 ^ (y as u64) << 8 ^ icon as u64;
         let hov = self.hovered(x, y, w, h);
         let t = self.theme;
-        if active {
-            self.round_rect(x, y, w, h, 5.0, t.accent);
-        } else if hov {
-            self.round_rect(x, y, w, h, 5.0, t.hover);
+        if active || hov {
+            self.round_rect(x, y, w, h, 5.0, self.control_fill(active, hov));
         }
         let col = if active { t.accent_text } else { t.text };
         self.icon(icon, x + w / 2.0, y + h / 2.0, w.min(h) * 0.56, col, active);
@@ -361,34 +396,28 @@ impl Ui {
     }
 
     pub fn checkbox(&mut self, x: f32, y: f32, label: &str, value: &mut bool) -> bool {
-        let w = 22.0 + self.text_width(label, 13.0);
+        let w = 23.0 + self.text_width(label, 13.0);
         let hov = self.hovered(x, y, w, 20.0);
-        let t = self.theme;
-        self.round_rect(
-            x,
-            y + 2.0,
-            16.0,
-            16.0,
-            4.0,
-            if *value { t.accent } else { t.panel2 },
-        );
-        if !*value {
-            self.frame(x, y + 2.0, 16.0, 16.0, 0.5, t.border);
-        } else {
-            self.icon(Icon::Check, x + 8.0, y + 10.0, 11.0, t.accent_text, false);
-        }
-        self.text(
-            label,
-            x + 23.0,
-            y + 10.0,
-            13.0,
-            if hov { t.text } else { t.text },
-        );
-        if hov && self.pressed {
+        let changed = hov && self.pressed;
+        if changed {
             *value = !*value;
-            return true;
         }
-        false
+        let t = self.theme;
+        let border = if hov || *value { t.accent } else { t.dim };
+        self.round_rect(x, y + 2.0, 16.0, 16.0, 4.0, border);
+        self.round_rect(
+            x + 1.0,
+            y + 3.0,
+            14.0,
+            14.0,
+            3.0,
+            self.control_fill(*value, hov),
+        );
+        if *value {
+            self.icon(Icon::Check, x + 8.0, y + 10.0, 11.0, t.accent_text, true);
+        }
+        self.text(label, x + 23.0, y + 10.0, 13.0, t.text);
+        changed
     }
 
     /// Row of mutually exclusive options. Returns true when the selection changed.
@@ -401,10 +430,19 @@ impl Ui {
         for (i, label) in items.iter().enumerate() {
             let ix = x + iw * i as f32;
             let hov = self.hovered(ix, y, iw, 26.0);
-            if *sel == i {
-                self.round_rect(ix + 2.0, y + 2.0, iw - 4.0, 22.0, 5.0, t.accent);
-            } else if hov {
-                self.round_rect(ix + 2.0, y + 2.0, iw - 4.0, 22.0, 5.0, t.hover);
+            if hov && self.pressed && *sel != i {
+                *sel = i;
+                changed = true;
+            }
+            if *sel == i || hov {
+                self.round_rect(
+                    ix + 2.0,
+                    y + 2.0,
+                    iw - 4.0,
+                    22.0,
+                    5.0,
+                    self.control_fill(*sel == i, hov),
+                );
             }
             self.text_c(
                 label,
@@ -413,10 +451,6 @@ impl Ui {
                 12.5,
                 if *sel == i { t.accent_text } else { t.text },
             );
-            if hov && self.pressed && *sel != i {
-                *sel = i;
-                changed = true;
-            }
         }
         changed
     }
@@ -441,19 +475,20 @@ impl Ui {
         } else {
             step
         };
-        if self.button(x + 2.0, y + 2.0, 22.0, 22.0, "-", false) && *v > min {
+        if self.button_enabled(x + 2.0, y + 2.0, 22.0, 22.0, "-", false, *v > min) {
             *v = (*v - big).max(min);
             ch = true;
         }
-        if self.button(x + w - 24.0, y + 2.0, 22.0, 22.0, "+", false) && *v < max {
+        if self.button_enabled(x + w - 24.0, y + 2.0, 22.0, 22.0, "+", false, *v < max) {
             *v = (*v + big).min(max);
             ch = true;
         }
         let label = format!("{}{}", v, unit);
         self.text_c(&label, x + w / 2.0, y + 13.0, 13.0, t.text);
         if self.hovered(x, y, w, 26.0) && self.wheel != 0.0 {
-            *v = (*v + if self.wheel > 0.0 { step } else { -step }).clamp(min, max);
-            ch = true;
+            let next = (*v + if self.wheel > 0.0 { step } else { -step }).clamp(min, max);
+            ch |= next != *v;
+            *v = next;
         }
         ch
     }
@@ -462,10 +497,7 @@ impl Ui {
         let t = self.theme;
         let id = (x as u64) << 16 ^ y as u64 ^ 0x5000_0000;
         let hov = self.hovered(x - 6.0, y - 8.0, w + 12.0, 22.0);
-        self.round_rect(x, y + 3.0, w, 4.0, 2.0, t.panel2);
-        let f = ((*v - min) / (max - min)).clamp(0.0, 1.0);
-        self.round_rect(x, y + 3.0, w * f, 4.0, 2.0, t.accent);
-        self.circle(x + w * f, y + 5.0, 7.0, t.accent);
+        let active = self.focus == Some(id);
         let mut ch = false;
         if hov && self.pressed {
             self.focus = Some(id);
@@ -479,6 +511,14 @@ impl Ui {
                 self.focus = None;
             }
         }
+        let f = ((*v - min) / (max - min)).clamp(0.0, 1.0);
+        self.round_rect(x, y + 3.0, w, 4.0, 2.0, t.border);
+        self.round_rect(x, y + 3.0, w * f, 4.0, 2.0, t.accent);
+        if hov || active {
+            self.circle(x + w * f, y + 5.0, 10.0, t.hover);
+        }
+        self.circle(x + w * f, y + 5.0, 7.0, t.accent);
+        self.circle(x + w * f, y + 5.0, 3.0, t.accent_text);
         ch
     }
 
@@ -496,10 +536,6 @@ impl Ui {
         let h = 26.0;
         let hov = self.hovered(x, y, w, h);
         let focused = self.focus == Some(id);
-        self.round_rect(x, y, w, h, 5.0, t.panel2);
-        if focused {
-            self.frame(x, y, w, h, 1.0, t.accent);
-        }
         if self.pressed {
             if hov {
                 self.focus = Some(id);
@@ -545,18 +581,44 @@ impl Ui {
                 self.focus = None;
             }
         }
-        // show the tail of long text
-        let mut shown = if std::mem::take(&mut self.mask_next) {
-            "\u{2022}".repeat(text.chars().count())
+        let focused = self.focus == Some(id);
+        let border = if focused {
+            t.accent
+        } else if hov {
+            t.dim
         } else {
-            text.clone()
+            t.border
         };
-        while self.text_width(&shown, 13.0) > w - 14.0 && shown.chars().count() > 1 {
-            shown.remove(0);
+        let inset = if focused { 2.0 } else { 1.0 };
+        self.round_rect(x, y, w, h, 5.0, border);
+        self.round_rect(
+            x + inset,
+            y + inset,
+            w - inset * 2.0,
+            h - inset * 2.0,
+            5.0 - inset,
+            t.panel,
+        );
+        // These fields append at the end, so keep the end and caret visible without copying
+        // unmasked text or repeatedly shifting a String's contents.
+        let masked =
+            std::mem::take(&mut self.mask_next).then(|| "\u{2022}".repeat(text.chars().count()));
+        let source = masked.as_deref().unwrap_or(text.as_str());
+        let available = (w - 18.0).max(0.0);
+        let mut used = 0.0;
+        let mut start = source.len();
+        for (at, c) in source.char_indices().rev() {
+            let mut bytes = [0; 4];
+            used += self.text_width(c.encode_utf8(&mut bytes), 13.0);
+            if used > available {
+                break;
+            }
+            start = at;
         }
-        self.text(&shown, x + 7.0, y + h / 2.0, 13.0, t.text);
+        let shown = &source[start..];
+        self.text(shown, x + 7.0, y + h / 2.0, 13.0, t.text);
         if focused && ((self.time * 1.8) as u64) % 2 == 0 {
-            let cx = x + 8.0 + self.text_width(&shown, 13.0);
+            let cx = x + 8.0 + self.text_width(shown, 13.0);
             self.rect(cx, y + 6.0, 1.0, h - 12.0, t.accent);
         }
         changed
@@ -575,81 +637,141 @@ impl Ui {
         }
     }
 
+    /// Borrowed, word-wrapped lines, including hard breaks and unbroken paths/URLs.
+    fn wrap_lines<'a>(&self, text: &'a str, width: f32, size: f32) -> Vec<&'a str> {
+        let mut lines = Vec::new();
+        for paragraph in text.split('\n') {
+            let mut remaining = paragraph.trim();
+            if remaining.is_empty() {
+                lines.push("");
+            }
+            if !remaining.is_empty() && self.text_width(remaining, size) <= width {
+                lines.push(remaining);
+                continue;
+            }
+            while !remaining.is_empty() {
+                let mut used = 0.0;
+                let mut end = remaining.len();
+                let mut space = None;
+                for (at, c) in remaining.char_indices() {
+                    let mut bytes = [0; 4];
+                    used += self.text_width(c.encode_utf8(&mut bytes), size);
+                    if used > width && at > 0 {
+                        end = space.filter(|&s| s > 0).unwrap_or(at);
+                        break;
+                    }
+                    if c.is_whitespace() {
+                        space = Some(at);
+                    }
+                }
+                lines.push(remaining[..end].trim_end());
+                remaining = remaining[end..].trim_start();
+            }
+        }
+        lines
+    }
+
     /// Draw toasts at the bottom of the window plus any pending tooltip. Call last each frame.
     pub fn end(&mut self) {
         let now = get_time();
         self.toasts.retain(|t| t.2 > now);
         let size = self.size();
         let t = self.theme;
-        let compact = size.y < 80.0;
+        let compact = size.y < 80.0 && self.top == 0.0;
         if compact {
-            // Toolbar-sized window: show the newest message in the title bar so the buttons stay usable.
-            if let Some((msg, err, until)) = self.toasts.last() {
-                let a = ((until - now) as f32 / 0.4).clamp(0.0, 1.0);
+            // Preserve the toolbar's 22-unit title strip and its minimise/close targets.
+            if let Some((msg, err, _)) = self.toasts.last() {
                 let x0 = 22.0;
-                let maxw = size.x - x0 - 46.0;
-                let mut shown = msg.clone();
-                while self.text_width(&shown, 11.0) > maxw - 10.0 && shown.chars().count() > 6 {
-                    shown.pop();
-                    if self.text_width(&shown, 11.0) <= maxw - 10.0 {
-                        shown.push('…');
-                        break;
-                    }
+                let maxw = (size.x - x0 - 46.0).max(0.0);
+                let mut end = msg.len();
+                while end > 0 && self.text_width(&msg[..end], 11.0) + 18.0 > maxw {
+                    end = msg[..end].char_indices().next_back().unwrap().0;
                 }
-                let mut bg = if *err { t.danger } else { t.accent };
-                bg.a = a;
-                self.rect(x0 - 2.0, 3.0, maxw, 16.0, bg);
-                let mut fg = if *err {
-                    rgb(255, 255, 255)
-                } else {
-                    t.accent_text
-                };
-                fg.a = a;
-                self.text(&shown, x0 + 3.0, 11.5, 11.0, fg);
+                self.rect(x0 - 2.0, 3.0, maxw, 16.0, t.panel);
+                let status = if *err { t.danger } else { t.ok };
+                self.rect(x0 - 2.0, 3.0, 2.0, 16.0, status);
+                self.text(&msg[..end], x0 + 4.0, 11.5, 11.0, t.text);
+                if end < msg.len() {
+                    self.text(
+                        "…",
+                        x0 + 4.0 + self.text_width(&msg[..end], 11.0),
+                        11.5,
+                        11.0,
+                        t.text,
+                    );
+                }
             }
-        }
-        let mut y = size.y - 10.0;
-        let shown_toasts: Vec<_> = if compact {
-            Vec::new()
         } else {
-            self.toasts.iter().rev().cloned().collect()
-        };
-        for (msg, err, until) in shown_toasts.iter() {
-            let a = ((until - now) as f32 / 0.4).clamp(0.0, 1.0);
-            let maxw = (size.x - 20.0).max(60.0);
-            let mut shown = msg.clone();
-            while self.text_width(&shown, 12.5) + 28.0 > maxw && shown.chars().count() > 8 {
-                shown.pop();
-                if self.text_width(&shown, 12.5) + 28.0 <= maxw {
-                    shown.push('…');
+            let maxw = (size.x - 32.0).clamp(32.0, 660.0);
+            let mut bottom = size.y - 16.0;
+            for (msg, err, _) in self.toasts.iter().rev() {
+                let lines = self.wrap_lines(msg, (maxw - 56.0).max(8.0), 13.0);
+                let max_lines = ((size.y - 44.0) / 19.0).max(1.0) as usize;
+                let visible = lines.len().min(max_lines);
+                let h = visible as f32 * 19.0 + 20.0;
+                let y = bottom - h;
+                if y < 8.0 {
                     break;
                 }
+                let text_w = lines
+                    .iter()
+                    .take(visible)
+                    .map(|line| self.text_width(line, 13.0))
+                    .fold(0.0, f32::max);
+                let truncated = lines.len() > visible;
+                let w = (text_w + if truncated { 56.0 } else { 44.0 }).min(maxw);
+                let x = (size.x - w) / 2.0;
+                let status = if *err { t.danger } else { t.ok };
+                self.round_rect(x + 1.0, y + 3.0, w, h, 6.0, Color::new(0.0, 0.0, 0.0, 0.20));
+                self.round_rect(x, y, w, h, 6.0, t.border);
+                self.round_rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, 5.0, t.panel);
+                self.rect(x + 1.0, y + 7.0, 3.0, h - 14.0, status);
+                if *err {
+                    self.text_c("!", x + 16.0, y + 19.5, 15.0, status);
+                } else {
+                    self.icon(Icon::Check, x + 16.0, y + 19.5, 12.0, status, true);
+                }
+                for (i, line) in lines.iter().take(visible).enumerate() {
+                    let cy = y + 19.5 + i as f32 * 19.0;
+                    self.text(line, x + 30.0, cy, 13.0, t.text);
+                    if truncated && i + 1 == visible {
+                        self.text(
+                            "…",
+                            x + 30.0 + self.text_width(line, 13.0),
+                            cy,
+                            13.0,
+                            t.text,
+                        );
+                    }
+                }
+                bottom = y - 8.0;
             }
-            let w = (self.text_width(&shown, 12.5) + 28.0).min(maxw);
-            let x = (size.x - w) / 2.0;
-            y -= 30.0;
-            let bg = if *err { t.danger } else { t.panel2 };
-            let mut bg = bg;
-            bg.a = a;
-            self.round_rect(x, y, w, 26.0, 7.0, bg);
-            let mut fg = if *err { rgb(255, 255, 255) } else { t.text };
-            fg.a = a;
-            self.text_c(&shown, x + w / 2.0, y + 13.0, 12.5, fg);
-            let mut dot = if *err { rgb(255, 255, 255) } else { t.ok };
-            dot.a = a;
-            self.circle(x + 10.0, y + 13.0, 3.0, dot);
-            y -= 6.0;
         }
         if let Some((tip, pos)) = self.tip.take() {
-            let w = self.text_width(&tip, 12.0) + 14.0;
-            let x = pos.x.min(size.x - w - 2.0).max(2.0);
-            let y = if pos.y + 24.0 > size.y {
-                pos.y - 52.0
+            let maxw = (size.x - 16.0).max(16.0);
+            let lines = self.wrap_lines(&tip, maxw - 16.0, 12.0);
+            let w = (lines
+                .iter()
+                .map(|line| self.text_width(line, 12.0))
+                .fold(0.0, f32::max)
+                + 16.0)
+                .min(maxw);
+            let h = lines.len() as f32 * 17.0 + 10.0;
+            let x = pos.x.min(size.x - w - 4.0).max(4.0);
+            let y = if pos.y + h > size.y {
+                (pos.y - h - 35.0).max(2.0)
             } else {
                 pos.y
             };
-            self.round_rect(x, y, w, 22.0, 5.0, rgb(10, 12, 18));
-            self.text(&tip, x + 7.0, y + 11.0, 12.0, rgb(240, 244, 250));
+            self.round_rect(x, y, w, h, 5.0, t.border);
+            self.round_rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, 4.0, t.panel);
+            for (i, line) in lines.iter().enumerate() {
+                self.text(line, x + 8.0, y + 13.5 + i as f32 * 17.0, 12.0, t.text);
+            }
+        }
+        if !self.hover_seen {
+            self.hover_id = 0;
+            self.hover_since = now;
         }
     }
 
@@ -907,18 +1029,13 @@ impl Ui {
     }
 }
 
-trait AlphaBlend {
-    fn with_alpha_blend(self, a: f32) -> Color;
-}
-impl AlphaBlend for Color {
-    fn with_alpha_blend(self, a: f32) -> Color {
-        Color::new(
-            self.r * a + 1.0 * (1.0 - a),
-            self.g * a + 1.0 * (1.0 - a),
-            self.b * a + 1.0 * (1.0 - a),
-            1.0,
-        )
-    }
+fn blend(from: Color, to: Color, amount: f32) -> Color {
+    Color::new(
+        from.r + (to.r - from.r) * amount,
+        from.g + (to.g - from.g) * amount,
+        from.b + (to.b - from.b) * amount,
+        1.0,
+    )
 }
 
 /// Segoe UI from the user's own Windows installation (not bundled); falls back to macroquad's built-in font.

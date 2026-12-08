@@ -66,7 +66,7 @@
 - [ ] Modo ao vivo das ferramentas de tela em X11.
 - [ ] PipeWire e portal de screencast (gravador e captura rolável no Wayland); portal GlobalShortcuts.
 - [ ] Janela ativa em GNOME e KDE; teste em Hyprland, sway, X11 puro, HiDPI e vários monitores.
-- [ ] Investigar o texto preto por esgotamento do atlas de fontes do Macroquad.
+- [x] Corrigir a perda de cores/texto preto na substituição de texturas OpenGL; regressão de pixels em `examples/render_regression.rs`.
 - [x] AppImage (Linux) e zip portátil (Windows) por workflow de release manual (`.github/workflows/release.yml`).
 - [ ] `.deb`, AUR, ícone embutido no `.exe` e assinatura do executável do Windows.
 

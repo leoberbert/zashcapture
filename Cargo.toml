@@ -1,6 +1,6 @@
 [package]
 name = "zashcapture"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "ZashCapture - screen capture, annotate and record for Windows and Linux"
 
@@ -40,6 +40,10 @@ x11rb = { version = "0.14", features = ["randr", "shape", "xfixes", "xtest"] }
 libc = "0.2"
 fontdue = "0.9"
 ksni = { version = "0.3.8", default-features = false, features = ["async-io", "blocking"] }
+
+[patch.crates-io]
+# Miniquad 0.4.11 with OpenGL texture-binding invalidation on deletion.
+miniquad = { path = "vendor/miniquad" }
 
 [profile.release]
 lto = "thin"

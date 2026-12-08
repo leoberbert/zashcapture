@@ -87,7 +87,6 @@ Resumo do que ainda falta (detalhes em `FEATURE_PARITY.md`, `PENDENCIAS_PARIDADE
 - Atalhos globais no Wayland (portal GlobalShortcuts) e lista de janelas fora de X11/niri/Hyprland/sway.
 - Janela ativa em GNOME e KDE (sem IPC implementado); no niri a captura também vai para a área de transferência.
 - HiDPI, vários monitores e X11 puro sem teste; Hyprland e sway sem teste.
-- Texto da interface pode ficar preto após muitos tamanhos de fonte (atlas de glifos do Macroquad); causa no uso normal ainda não identificada.
 - Distribuição: `.deb`/AUR, ícone embutido no `.exe` do Windows e assinatura do executável; o AppImage e o zip portátil ainda não foram publicados nem exercitados no GitHub Actions.
 
 **Windows**

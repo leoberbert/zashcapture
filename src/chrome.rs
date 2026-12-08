@@ -1,13 +1,13 @@
-//! Title strip and edge resizing for the windows without a native frame: Settings, Recorder,
-//! caption prompt and Editor. The strip is the toolbar's strip (logo, title, minimise, close),
-//! drawn by Rust. Moving and resizing come from per-frame input through `win`.
+//! Title strip and edge resizing for Settings, Recorder, caption prompt and Editor.
+//! The compact capture toolbar keeps its own smaller strip. Moving and resizing come
+//! from per-frame input through `win`.
 
 use crate::ui::Ui;
 use crate::win;
 use macroquad::prelude::*;
 
-/// Height of the title strip in UI units; the same height as the toolbar's strip.
-pub const TITLE_H: f32 = 22.0;
+/// Height of the title strip in UI units, independent of the compact capture toolbar.
+pub const TITLE_H: f32 = 34.0;
 /// Width of the band along each edge that starts a resize.
 const GRIP: f32 = 5.0;
 
@@ -57,9 +57,10 @@ impl Chrome {
         let win_size = ui.window_size();
         let (w, wh) = (win_size.x, win_size.y);
         let p = ui.pointer;
-        let (min_x, close_x) = (w - 37.0, w - 16.0);
-        let on_min = ui.hovered(min_x - 3.0, 2.0, 18.0, 18.0);
-        let on_close = ui.hovered(close_x - 3.0, 2.0, 18.0, 18.0);
+        let button_w = 42.0;
+        let (min_x, close_x) = (w - button_w * 2.0, w - button_w);
+        let on_min = ui.hovered(min_x, 0.0, button_w, TITLE_H);
+        let on_close = ui.hovered(close_x, 0.0, button_w, TITLE_H);
 
         let inside = p.x >= 0.0 && p.x < w && p.y >= 0.0 && p.y < wh;
         let mut edges = 0;
@@ -109,30 +110,62 @@ impl Chrome {
 
         ui.rect(0.0, 0.0, w, TITLE_H, t.panel);
         ui.line(0.0, TITLE_H, w, TITLE_H, 1.0, t.border);
-        // same mark and text placement as the toolbar's strip
+        let cy = TITLE_H / 2.0;
         ui.line(
-            5.0,
+            9.0,
+            cy + 6.0,
             17.0,
-            13.0,
-            5.0,
-            2.0,
+            cy - 6.0,
+            2.5,
             Color::from_rgba(10, 177, 94, 255),
         );
         ui.line(
-            13.0,
-            5.0,
-            19.0,
             17.0,
-            2.0,
+            cy - 6.0,
+            23.0,
+            cy + 6.0,
+            2.5,
             Color::from_rgba(238, 45, 64, 255),
         );
-        ui.text(title, 22.0, 11.5, 11.0, t.text);
-        for (bx, glyph, sz, hot) in [(min_x, "—", 13.0, on_min), (close_x, "×", 14.0, on_close)]
-        {
+        // Keep long image names out of the window controls without allocating a copy.
+        let mut end = title.len();
+        let available = (min_x - 43.0).max(0.0);
+        while end > 0 && ui.text_width(&title[..end], 13.0) > available {
+            end = title[..end].char_indices().next_back().unwrap().0;
+        }
+        ui.text(&title[..end], 32.0, cy, 13.0, t.text);
+        if end < title.len() {
+            ui.text(
+                "…",
+                32.0 + ui.text_width(&title[..end], 13.0),
+                cy,
+                13.0,
+                t.dim,
+            );
+        }
+        for (bx, hot, close) in [(min_x, on_min, false), (close_x, on_close, true)] {
             if hot {
-                ui.rect(bx - 3.0, 2.0, 18.0, 18.0, t.hover);
+                let bg = if close {
+                    if ui.down {
+                        Color::from_rgba(157, 26, 40, 255)
+                    } else {
+                        Color::from_rgba(192, 38, 54, 255)
+                    }
+                } else if ui.down {
+                    t.border
+                } else {
+                    t.hover
+                };
+                ui.rect(bx, 0.0, button_w, TITLE_H - 1.0, bg);
             }
-            ui.text(glyph, bx, 11.0, sz, t.text);
+            let fg = if close && hot { WHITE } else { t.text };
+            let cx = bx + button_w / 2.0;
+            if close {
+                ui.line(cx - 4.0, cy - 4.0, cx + 4.0, cy + 4.0, 1.5, fg);
+                ui.line(cx + 4.0, cy - 4.0, cx - 4.0, cy + 4.0, 1.5, fg);
+            } else {
+                ui.line(cx - 5.0, cy + 3.0, cx + 5.0, cy + 3.0, 1.5, fg);
+            }
         }
         (event, cursor)
     }

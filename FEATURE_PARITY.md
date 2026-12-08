@@ -92,6 +92,9 @@ Ainda não equivalente: gravador gera AVI MJPEG (+ áudio PCM), não WMV, e não
 | Bandeja | StatusNotifierItem (`ksni`) com menu nativo do host; verificado com o host do noctalia (Activate, menu, Configurações, Sair por D-Bus); sem host o ícone não existe e “fechar para a bandeja” minimiza |
 | Posição de janelas | Compositores que posicionam janelas (niri, sway) ignoram a posição pedida |
 | DPI/escala, múltiplos monitores | Não verificado |
+| Experiência das janelas | Controles com estados e foco visíveis, configurações em painel central, editor adaptável à largura e ferramentas congeladas com instruções e retorno explícito à barra; manter acessibilidade por teclado completa e escala de DPI como pendências |
+
+Perda de cores/texto preto: corrigida invalidação do cache de texturas OpenGL no Miniquad 0.4.11 local. `examples/render_regression.rs` verifica pixels RGB após substituir uma textura ligada e compara menus/imagem antes, durante e depois de crescimento do atlas; o CI Linux executa o teste sob Xvfb.
 
 ### Ferramentas de tela e gravador: segunda rodada (2026-12-01)
 Diferenças com verificação executada, e as que ficaram sem verificação visual, estão em `PENDENCIAS_PARIDADE.md`.

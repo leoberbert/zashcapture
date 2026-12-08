@@ -25,11 +25,13 @@ jobs:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
       - name: Bibliotecas de execução do Macroquad
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl1-mesa-dev libasound2-dev xvfb libgl1-mesa-dri
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl1-mesa-dev libasound2-dev xvfb libgl1-mesa-dri fonts-dejavu-core
       - run: cargo fmt --check
       - run: cargo build --release
       # servidor X virtual: os testes do gravador capturam a tela de verdade
       - run: xvfb-run -a cargo test --release
+      - name: Regressão GPU de cores e fontes
+        run: xvfb-run -a cargo run --release --example render_regression -- /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /tmp/render-regression.png
 
   windows:
     name: Build e testes (Windows)

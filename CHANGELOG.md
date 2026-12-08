@@ -2,6 +2,8 @@
 
 ## Em desenvolvimento
 
+- UX: controles e títulos com melhor contraste e alvos maiores; configurações agrupadas em um painel central com ações explícitas; editor com comandos adaptados à largura disponível; ferramentas de tela com instruções, indicação de imagem congelada e botão para voltar à barra. Falhas ao copiar cores deixam de ser silenciosas.
+- Corrigido descarte de texturas OpenGL no Miniquad: o cache mantinha identificadores apagados e podia deixar imagens novas sem pixels, incluindo o texto dos menus. Patch local do Miniquad 0.4.11 e regressão GPU com comparação de cores e crescimento do atlas.
 - CI/CD: o CI agora também compila e testa no Windows e verifica o AppImage; o workflow manual `Release` valida a tag contra a versão do `Cargo.toml`, gera o AppImage (`packaging/build-appimage.sh`, verificado localmente com o autoteste) e o zip portátil do Windows, e publica a GitHub Release com `SHA256SUMS.txt`.
 
 - Ícone do aplicativo (pico verde e vermelho sobre quadrado escuro): SVG e PNGs em `packaging/icons`, ícone da janela e da bandeja desenhados pelo mesmo código, `Icon=` no `.desktop`. CI no GitHub Actions (formatação, build e testes no Linux).

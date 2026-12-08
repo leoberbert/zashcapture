@@ -17,7 +17,6 @@ pub enum TbIcon {
     Cut,
     Paste,
     Print,
-    Power,
     Plus,
     Chevron,
 }
@@ -82,11 +81,6 @@ pub fn draw(ui: &Ui, icon: TbIcon, cx: f32, cy: f32, size: f32, c: Color) {
             r(-7.0, -2.0, 14.0, 7.0, c);
             r(-4.0, -7.0, 8.0, 5.0, acc);
             l(-4.0, 2.5, 4.0, 2.5, c);
-        }
-        TbIcon::Power => {
-            let d = ui.theme.danger;
-            ui.circle_line(cx, cy + 1.0 * u, 6.0 * u, t, d);
-            l(0.0, -8.0, 0.0, 0.0, d);
         }
         TbIcon::Plus => {
             l(-5.0, 0.0, 5.0, 0.0, c);

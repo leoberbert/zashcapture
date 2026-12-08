@@ -1679,7 +1679,7 @@ fn run_dialog(
 pub mod snap {
     use super::*;
     use crate::settings::Settings;
-    use crate::snap_tools::{hint_bar, Backdrop, Tool};
+    use crate::snap_tools::{Backdrop, Tool};
     use crate::ui::Ui;
     use macroquad::prelude::*;
 
@@ -1787,10 +1787,6 @@ pub mod snap {
                 gy + GRID_PX + LOUPE_PAD + LOUPE_TEXT_H / 2.0,
                 14.0,
                 WHITE,
-            );
-            hint_bar(
-                ui,
-                "Clique para escolher a cor • Esc ou botão direito cancela",
             );
             if ui.pressed {
                 return Some(Some(centre));
@@ -2012,10 +2008,11 @@ pub mod snap {
                     Some((j, at)) if j == i && at.elapsed().as_millis() < COPIED_MS => "Copiado!",
                     _ => "Copiar",
                 };
-                if ui.button(c.0, c.1, c.2, c.3, label, false)
-                    && crate::win::clipboard_set_text(&texts[i]).is_ok()
-                {
-                    self.copied = Some((i, Instant::now()));
+                if ui.button(c.0, c.1, c.2, c.3, label, false) {
+                    match crate::win::clipboard_set_text(&texts[i]) {
+                        Ok(()) => self.copied = Some((i, Instant::now())),
+                        Err(e) => ui.toast(e, true),
+                    }
                 }
             }
             let a = at(l.again);
@@ -2044,22 +2041,23 @@ pub mod snap {
                     }
                     Some(Some(c)) => {
                         self.last = Some(c);
-                        match self.cfg.after_pick {
-                            1 => {
-                                let _ =
-                                    crate::win::clipboard_set_text(&format!("#{}", format_hex(c)));
-                                false
-                            }
-                            2 => {
-                                let _ = crate::win::clipboard_set_text(&format_rgb(c));
-                                false
-                            }
-                            _ => {
-                                self.model = Some(Model::new(c));
-                                self.phase = Phase::Dialog;
-                                true
+                        let text = match self.cfg.after_pick {
+                            1 => Some(format!("#{}", format_hex(c))),
+                            2 => Some(format_rgb(c)),
+                            _ => None,
+                        };
+                        if let Some(text) = text {
+                            match crate::win::clipboard_set_text(&text) {
+                                Ok(()) => {
+                                    ui.toast("Cor copiada", false);
+                                    return false;
+                                }
+                                Err(e) => ui.toast(e, true),
                             }
                         }
+                        self.model = Some(Model::new(c));
+                        self.phase = Phase::Dialog;
+                        true
                     }
                 },
                 Phase::Dialog => self.dialog(ui, bd),

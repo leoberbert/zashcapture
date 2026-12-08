@@ -80,6 +80,31 @@ const PALETTE_H: f32 = 46.0;
 const STATUS_H: f32 = 26.0;
 const MAX_RECENT: usize = 10;
 
+fn palette_height(width: f32) -> f32 {
+    if width < 740.0 {
+        82.0
+    } else {
+        PALETTE_H
+    }
+}
+
+/// Keep the original string borrowed unless it actually needs shortening.
+fn elide<'a>(ui: &Ui, text: &'a str, width: f32, size: f32) -> std::borrow::Cow<'a, str> {
+    if ui.text_width(text, size) <= width {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut shortened = text.to_string();
+    while !shortened.is_empty() {
+        shortened.pop();
+        shortened.push('…');
+        if ui.text_width(&shortened, size) <= width {
+            return std::borrow::Cow::Owned(shortened);
+        }
+        shortened.pop();
+    }
+    std::borrow::Cow::Borrowed("")
+}
+
 // ---------------------------------------------------------------------- pure helpers
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -203,6 +228,7 @@ enum Drop {
     Zoom,
     Paint,
     Tabs,
+    Menus,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -490,7 +516,7 @@ impl Workspace {
         let modal = self.dialog.is_some() || self.modal.is_some();
         let popover = self.popover.is_some();
         let palette_h = if self.ts.draw_open && !self.tabs.is_empty() {
-            PALETTE_H
+            palette_height(size.x)
         } else {
             0.0
         };
@@ -522,35 +548,54 @@ impl Workspace {
             ui.consumed = was_consumed;
         } else {
             ui.rect(canvas.x, canvas.y, canvas.w, canvas.h, t.bg);
+            let stacked = canvas.w < 560.0;
+            let content_h = if stacked { 270.0 } else { 190.0 };
+            let y = canvas.y + ((canvas.h - content_h) / 2.0).max(12.0);
+            let cx = canvas.x + canvas.w / 2.0;
+            ui.icon(Icon::Crop, cx, y + 18.0, 32.0, t.accent, false);
+            ui.text_c("Pronto para editar", cx, y + 60.0, 22.0, t.text);
             ui.text_c(
-                "Nenhuma imagem aberta",
-                size.x / 2.0,
-                canvas.y + canvas.h / 2.0 - 30.0,
-                16.0,
+                "Abra, cole ou capture uma imagem.",
+                cx,
+                y + 88.0,
+                13.0,
                 t.dim,
             );
-            if !modal {
-                if ui.button(
-                    size.x / 2.0 - 130.0,
-                    canvas.y + canvas.h / 2.0 - 4.0,
-                    120.0,
-                    32.0,
-                    "Abrir...",
-                    true,
-                ) {
-                    acts.push(Act::Cmd(Cmd::Open));
-                }
-                if ui.button(
-                    size.x / 2.0 + 10.0,
-                    canvas.y + canvas.h / 2.0 - 4.0,
-                    120.0,
-                    32.0,
-                    "Nova...",
-                    false,
-                ) {
-                    acts.push(Act::Cmd(Cmd::New));
+            let bw = if stacked {
+                (canvas.w - 32.0).min(300.0)
+            } else {
+                144.0
+            };
+            let consumed = ui.consumed;
+            ui.consumed |= modal || popover;
+            for (i, (label, action)) in [
+                ("Abrir imagem", Act::Cmd(Cmd::Open)),
+                ("Colar imagem", Act::Cmd(Cmd::ImportClipboard)),
+                ("Capturar...", Act::Menu(1)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let bx = if stacked {
+                    cx - bw / 2.0
+                } else {
+                    cx - 224.0 + i as f32 * 152.0
+                };
+                let by = y + 116.0 + if stacked { i as f32 * 44.0 } else { 0.0 };
+                if ui.button(bx, by, bw, 36.0, label, i == 0) {
+                    acts.push(action);
                 }
             }
+            ui.consumed = consumed;
+            let hint = "Ctrl+O para abrir · Ctrl+V para colar";
+            let hint = elide(ui, hint, canvas.w - 24.0, 11.5);
+            ui.text_c(
+                &hint,
+                cx,
+                y + if stacked { 258.0 } else { 176.0 },
+                11.5,
+                t.dim,
+            );
         }
 
         // ---- bars
@@ -934,18 +979,30 @@ impl Workspace {
         let t = ui.theme;
         ui.rect(0.0, 0.0, w, MENU_H, t.panel);
         let mut x = 6.0;
+        let titles_w: f32 = menus::MENU_TITLES
+            .iter()
+            .map(|title| ui.text_width(title, 13.0) + 20.0)
+            .sum();
         self.title_x.clear();
-        for (i, title) in menus::MENU_TITLES.iter().enumerate() {
-            let tw = ui.text_width(title, 13.0) + 20.0;
-            if ui.hovered(x, 1.0, tw, MENU_H - 2.0) {
-                ui.round_rect(x, 2.0, tw, MENU_H - 4.0, 4.0, t.hover);
-                if ui.pressed {
-                    acts.push(Act::Menu(i));
-                }
+        if titles_w + 70.0 > w {
+            if ui.button(6.0, 2.0, 78.0, MENU_H - 4.0, "Menu", false) {
+                acts.push(Act::Drop(Drop::Menus, 6.0, MENU_H));
             }
-            ui.text(title, x + 10.0, MENU_H / 2.0, 13.0, t.text);
-            self.title_x.push((x, tw));
-            x += tw;
+            self.title_x.resize(menus::MENU_TITLES.len(), (6.0, 0.0));
+            x = 90.0;
+        } else {
+            for (i, title) in menus::MENU_TITLES.iter().enumerate() {
+                let tw = ui.text_width(title, 13.0) + 20.0;
+                if ui.hovered(x, 1.0, tw, MENU_H - 2.0) {
+                    ui.round_rect(x, 2.0, tw, MENU_H - 4.0, 4.0, t.hover);
+                    if ui.pressed {
+                        acts.push(Act::Menu(i));
+                    }
+                }
+                ui.text(title, x + 10.0, MENU_H / 2.0, 13.0, t.text);
+                self.title_x.push((x, tw));
+                x += tw;
+            }
         }
         // undo / redo arrows at the right edge
         let (can_undo, can_redo) = self
@@ -961,6 +1018,9 @@ impl Workspace {
         .enumerate()
         {
             let bx = w - 30.0 - k as f32 * 28.0;
+            if bx < x + 4.0 {
+                continue;
+            }
             let hov = on && ui.hovered(bx, 2.0, 24.0, MENU_H - 4.0);
             if hov {
                 ui.round_rect(bx, 2.0, 24.0, MENU_H - 4.0, 4.0, t.hover);
@@ -980,7 +1040,7 @@ impl Workspace {
 
     // ------------------------------------------------------------------ drawing: toolbar
 
-    fn draw_toolbar(&mut self, ui: &mut Ui, st: &Settings, w: f32, acts: &mut Vec<Act>) {
+    fn draw_toolbar(&mut self, ui: &mut Ui, _st: &Settings, w: f32, acts: &mut Vec<Act>) {
         let t = ui.theme;
         ui.rect(0.0, MENU_H, w, TOOLBAR_H, t.panel);
         ui.rect(0.0, MENU_H, w, 1.0, t.border);
@@ -988,307 +1048,317 @@ impl Workspace {
             Some(e) => (true, e.has_selection(), e.has_floating(), e.zoom_percent()),
             None => (false, false, false, 100),
         };
-        let clip = self.clip.1;
-        let pending_here = match (
-            &self.pending_label,
-            self.pending_id,
-            self.tabs.get(self.active),
-        ) {
-            (Some(_), Some(id), Some(e)) => e.id == id,
-            _ => false,
-        };
-        let shape = self.ts.shape;
-        let (shape_icon, shape_label) = match shape {
+        let pending_here = self
+            .tabs
+            .get(self.active)
+            .is_some_and(|e| self.pending_id == Some(e.id));
+        let pending_label = self
+            .pending_label
+            .as_ref()
+            .filter(|_| pending_here)
+            .map(|label| format!("Enviar: {label}"));
+        let (shape_icon, shape_label) = match self.ts.shape {
             SelShape::Rect => (Icon::Rect, "Retângulo"),
             SelShape::Ellipse => (Icon::Ellipse, "Elipse"),
             SelShape::Freehand => (Icon::Freehand, "Mão livre"),
         };
         let zoom_label = format!("{zoom}%");
-        struct B<'a> {
-            icon: TbIcon,
-            label: &'a str,
-            cmd: Cmd,
-            drop: Option<Drop>,
-            on: bool,
-            active: bool,
-            gap_before: bool,
-        }
-        let dl = has_doc;
-        let list = vec![
-            B {
-                icon: TbIcon::Base(Icon::Open),
-                label: "Abrir",
-                cmd: Cmd::Open,
-                drop: None,
-                on: true,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::Base(Icon::Save),
-                label: "Salvar",
-                cmd: Cmd::SaveAs,
-                drop: None,
-                on: dl,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::Base(shape_icon),
-                label: shape_label,
-                cmd: Cmd::SelShape(shape.u8_shape()),
-                drop: Some(Drop::Shape),
-                on: dl,
-                active: self.ts.tool == Tool::Marquee && dl,
-                gap_before: true,
-            },
-            B {
-                icon: TbIcon::ZoomIn,
-                label: "Ampliar",
-                cmd: Cmd::ZoomIn,
-                drop: None,
-                on: dl,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::ZoomOut,
-                label: "Reduzir",
-                cmd: Cmd::ZoomOut,
-                drop: None,
-                on: dl,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::Zoom,
-                label: &zoom_label,
-                cmd: Cmd::ActualSize,
-                drop: Some(Drop::Zoom),
-                on: dl,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::Base(Icon::Pen),
-                label: "Desenhar",
-                cmd: Cmd::Draw,
-                drop: None,
-                on: dl,
-                active: self.ts.draw_open,
-                gap_before: true,
-            },
-            B {
-                icon: TbIcon::Caption,
-                label: "Legenda",
-                cmd: Cmd::Caption,
-                drop: None,
-                on: dl,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::Edge,
-                label: "Borda",
-                cmd: Cmd::EdgeWatermark,
-                drop: None,
-                on: dl,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::Base(Icon::Resize),
-                label: "Redimens.",
-                cmd: Cmd::Resize,
-                drop: None,
-                on: dl,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::Base(Icon::Mosaic),
-                label: "Desfocar",
-                cmd: Cmd::BlurSelection,
-                drop: None,
-                on: has_sel,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::Spotlight,
-                label: "Holofote",
-                cmd: Cmd::Spotlight,
-                drop: None,
-                on: has_sel,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::Paint(self.ts.color),
-                label: "Pintar",
-                cmd: Cmd::PaintFill,
-                drop: Some(Drop::Paint),
-                on: has_sel,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::Base(Icon::Crop),
-                label: "Recortar",
-                cmd: Cmd::Crop,
-                drop: None,
-                on: has_sel,
-                active: false,
-                gap_before: true,
-            },
-            B {
-                icon: TbIcon::Cut,
-                label: "Cortar",
-                cmd: Cmd::Cut,
-                drop: None,
-                on: has_sel || floating,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::Base(Icon::Copy),
-                label: "Copiar",
-                cmd: Cmd::Copy,
-                drop: None,
-                on: dl,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::Paste,
-                label: "Colar",
-                cmd: Cmd::Paste,
-                drop: None,
-                on: dl && clip,
-                active: false,
-                gap_before: false,
-            },
-            B {
-                icon: TbIcon::Print,
-                label: "Imprimir",
-                cmd: Cmd::Print,
-                drop: None,
-                on: dl,
-                active: false,
-                gap_before: false,
-            },
+        // The first four actions remain in view before secondary editing tools.
+        // Every omitted tool remains available in the menus under Mais.
+        let buttons = [
+            (
+                TbIcon::Base(Icon::Open),
+                "Abrir",
+                Cmd::Open,
+                None,
+                true,
+                false,
+            ),
+            (
+                TbIcon::Base(Icon::Save),
+                "Salvar",
+                Cmd::SaveAs,
+                None,
+                has_doc,
+                false,
+            ),
+            (
+                TbIcon::Base(Icon::Copy),
+                "Copiar",
+                Cmd::Copy,
+                None,
+                has_doc,
+                false,
+            ),
+            (
+                TbIcon::Zoom,
+                zoom_label.as_str(),
+                Cmd::ActualSize,
+                Some(Drop::Zoom),
+                has_doc,
+                false,
+            ),
+            (
+                TbIcon::ZoomOut,
+                "Reduzir",
+                Cmd::ZoomOut,
+                None,
+                has_doc,
+                false,
+            ),
+            (TbIcon::ZoomIn, "Ampliar", Cmd::ZoomIn, None, has_doc, false),
+            (
+                TbIcon::Base(Icon::Pen),
+                "Desenhar",
+                Cmd::Draw,
+                None,
+                has_doc,
+                self.ts.draw_open,
+            ),
+            (
+                TbIcon::Base(shape_icon),
+                shape_label,
+                Cmd::SelShape(self.ts.shape.u8_shape()),
+                Some(Drop::Shape),
+                has_doc,
+                has_doc && self.ts.tool == Tool::Marquee,
+            ),
+            (
+                TbIcon::Base(Icon::Crop),
+                "Recortar",
+                Cmd::Crop,
+                None,
+                has_sel,
+                false,
+            ),
+            (
+                TbIcon::Base(Icon::Resize),
+                "Redimens.",
+                Cmd::Resize,
+                None,
+                has_doc,
+                false,
+            ),
+            (TbIcon::Paste, "Colar", Cmd::Paste, None, self.clip.1, false),
+            (
+                TbIcon::Caption,
+                "Legenda",
+                Cmd::Caption,
+                None,
+                has_doc,
+                false,
+            ),
+            (
+                TbIcon::Edge,
+                "Borda",
+                Cmd::EdgeWatermark,
+                None,
+                has_doc,
+                false,
+            ),
+            (
+                TbIcon::Base(Icon::Mosaic),
+                "Desfocar",
+                Cmd::BlurSelection,
+                None,
+                has_sel,
+                false,
+            ),
+            (
+                TbIcon::Spotlight,
+                "Holofote",
+                Cmd::Spotlight,
+                None,
+                has_sel,
+                false,
+            ),
+            (
+                TbIcon::Paint(self.ts.color),
+                "Pintar",
+                Cmd::PaintFill,
+                Some(Drop::Paint),
+                has_sel,
+                false,
+            ),
+            (
+                TbIcon::Cut,
+                "Cortar",
+                Cmd::Cut,
+                None,
+                has_sel || floating,
+                false,
+            ),
+            (TbIcon::Print, "Imprimir", Cmd::Print, None, has_doc, false),
         ];
-        let pending_label = if pending_here {
-            self.pending_label.clone()
-        } else {
-            None
-        };
-        let pend_w = pending_label
-            .as_ref()
-            .map(|l| ui.text_width(&format!("Enviar: {l}"), 12.5) + 30.0 + 6.0)
-            .unwrap_or(0.0);
-        let close_w = 56.0;
-        let gaps: f32 = list.iter().filter(|b| b.gap_before).count() as f32 * 10.0;
-        let avail = w - 12.0 - gaps - pend_w - close_w - 6.0;
-        let extra_drop = list.iter().filter(|b| b.drop.is_some()).count() as f32 * 12.0;
-        let bw = ((avail - extra_drop) / list.len() as f32).clamp(36.0, 62.0);
-        let labels = bw >= 48.0;
+        let close_w = 40.0;
+        let pending_w = pending_label.as_ref().map_or(0.0, |label| {
+            if w < 600.0 {
+                76.0
+            } else {
+                (ui.text_width(label, 13.0) + 24.0).clamp(100.0, 180.0)
+            }
+        });
+        let right_w = close_w
+            + if pending_w > 0.0 {
+                pending_w + 8.0
+            } else {
+                0.0
+            };
+        let available = (w - 12.0 - right_w - 6.0).max(0.0);
+        let mut widths = [0.0; 18];
+        let mut labels = [true; 18];
+        let gap_before = |cmd| matches!(cmd, Cmd::ActualSize | Cmd::Draw | Cmd::Paste);
+        for (i, (_, label, cmd, drop, _, _)) in buttons.iter().enumerate() {
+            widths[i] = (ui.text_width(label, 11.5) + 12.0).max(50.0)
+                + if drop.is_some() { 14.0 } else { 0.0 }
+                + if gap_before(*cmd) { 8.0 } else { 0.0 }
+                + 2.0;
+        }
+        if widths.iter().sum::<f32>() > available {
+            for (i, (_, label, cmd, drop, _, _)) in buttons.iter().enumerate() {
+                labels[i] = matches!(cmd, Cmd::SaveAs | Cmd::Copy | Cmd::ActualSize | Cmd::Draw);
+                let main_w = if labels[i] {
+                    (ui.text_width(label, 11.5) + 10.0).max(50.0)
+                } else {
+                    34.0
+                };
+                widths[i] = main_w
+                    + if drop.is_some() { 14.0 } else { 0.0 }
+                    + if gap_before(*cmd) { 8.0 } else { 0.0 }
+                    + 2.0;
+            }
+        }
+        let overflow = widths.iter().sum::<f32>() > available;
+        let more_w = if overflow { 50.0 } else { 0.0 };
+        let limit = 6.0 + (available - more_w).max(0.0);
         let mut x = 6.0;
-        let y = MENU_H + 2.0;
-        let h = TOOLBAR_H - 4.0;
-        for (n, b) in list.iter().enumerate() {
-            if b.gap_before {
-                x += 5.0;
-                ui.rect(x, y + 6.0, 1.0, h - 12.0, t.border);
-                x += 5.0;
+        let y = MENU_H + 4.0;
+        let h = TOOLBAR_H - 8.0;
+        for (i, &(icon, label, cmd, drop, on, active)) in buttons.iter().enumerate() {
+            if x + widths[i] > limit {
+                break;
             }
-            let dw = if b.drop.is_some() { 12.0 } else { 0.0 };
-            let main_w = bw;
-            let hov_main = b.on && ui.hovered(x, y, main_w, h);
-            let drop_on = b.on || (dl && b.drop.is_some());
-            let hov_drop = drop_on && dw > 0.0 && ui.hovered(x + main_w, y, dw, h);
-            if b.active {
-                ui.round_rect(x, y, main_w + dw, h, 5.0, mix(t.panel, t.accent, 0.35));
+            if gap_before(cmd) {
+                ui.rect(x + 3.0, y + 7.0, 1.0, h - 14.0, t.border);
+                x += 8.0;
             }
-            if hov_main {
-                ui.round_rect(x, y, main_w, h, 5.0, t.hover);
+            let dw = if drop.is_some() { 14.0 } else { 0.0 };
+            let main_w = widths[i] - dw - 2.0 - if gap_before(cmd) { 8.0 } else { 0.0 };
+            let hov_main = ui.hovered(x, y, main_w, h);
+            let drop_on = on || (has_doc && drop.is_some());
+            let hov_drop = dw > 0.0 && ui.hovered(x + main_w, y, dw, h);
+            let primary = cmd == Cmd::SaveAs && on;
+            let bg = if primary {
+                t.accent
+            } else if active {
+                mix(t.panel, t.accent, 0.25)
+            } else {
+                t.panel
+            };
+            ui.round_rect(x, y, main_w + dw, h, 5.0, bg);
+            if hov_main && on {
+                ui.round_rect(
+                    x,
+                    y,
+                    main_w,
+                    h,
+                    5.0,
+                    if primary {
+                        mix(t.accent, t.text, 0.12)
+                    } else {
+                        t.hover
+                    },
+                );
             }
-            if hov_drop {
+            if hov_drop && drop_on {
                 ui.round_rect(x + main_w, y, dw, h, 5.0, t.hover);
             }
-            let dim = Color { a: 0.35, ..t.dim };
-            let c = if b.on { t.text } else { dim };
-            if b.on {
-                editor_icons::draw(ui, b.icon, x + main_w / 2.0, y + 19.0, 22.0, c);
+            let c = if !on {
+                Color { a: 0.4, ..t.dim }
+            } else if primary {
+                t.accent_text
             } else {
-                let ghost = Color { a: 0.4, ..t.text };
-                editor_icons::draw(ui, b.icon, x + main_w / 2.0, y + 19.0, 22.0, ghost);
-            }
-            if labels {
-                let mut label = b.label.to_string();
-                while ui.text_width(&label, 11.0) > main_w + dw - 2.0 && label.chars().count() > 3 {
-                    label.pop();
-                }
-                ui.text_c(&label, x + (main_w + dw) / 2.0, y + 44.0, 11.0, c);
+                t.text
+            };
+            let icon_y = y + if labels[i] { 16.0 } else { h / 2.0 };
+            editor_icons::draw(ui, icon, x + main_w / 2.0, icon_y, 21.0, c);
+            if labels[i] {
+                ui.text_c(label, x + main_w / 2.0, y + 38.0, 11.5, c);
             }
             if dw > 0.0 {
                 editor_icons::draw(
                     ui,
                     TbIcon::Chevron,
                     x + main_w + dw / 2.0,
-                    y + 19.0,
+                    y + h / 2.0,
                     9.0,
-                    if drop_on { t.text } else { dim },
+                    if drop_on {
+                        t.text
+                    } else {
+                        Color { a: 0.4, ..t.dim }
+                    },
                 );
             }
-            if hov_main && ui.pressed {
-                acts.push(Act::Cmd(b.cmd));
+            if hov_main && on && ui.pressed {
+                acts.push(Act::Cmd(cmd));
             }
-            if hov_drop && ui.pressed {
-                if let Some(d) = b.drop {
+            if hov_drop && drop_on && ui.pressed {
+                if let Some(d) = drop {
                     acts.push(Act::Drop(d, x, y + h));
                 }
             }
             if hov_main || hov_drop {
-                let key = menus::shortcut_label(b.cmd)
-                    .map(|k| format!(" ({k})"))
+                let key = menus::shortcut_label(cmd)
+                    .map(|key| format!(" ({key})"))
                     .unwrap_or_default();
-                let text = format!("{}{}", tooltip_name(b.cmd, b.label), key);
-                self.hover_tip(ui, 200 + n as u64, &text, x, y + h - 4.0);
+                let mut text = format!("{}{}", tooltip_name(cmd, label), key);
+                if !on
+                    && matches!(
+                        cmd,
+                        Cmd::Crop | Cmd::BlurSelection | Cmd::Spotlight | Cmd::PaintFill | Cmd::Cut
+                    )
+                {
+                    text.push_str(" — selecione uma área");
+                }
+                self.hover_tip(ui, 200 + i as u64, &text, x, y + h);
             }
-            x += main_w + dw + 1.0;
+            x += main_w + dw + 2.0;
         }
-        // pending destination + close, right aligned
-        let mut rx = w - 6.0;
-        rx -= close_w;
-        let hov = ui.hovered(rx, y, close_w, h);
-        if hov {
-            ui.round_rect(rx, y, close_w, h, 5.0, t.hover);
-            if ui.pressed {
-                acts.push(Act::Cmd(Cmd::Close));
+        if overflow {
+            let mx = 6.0 + available - more_w;
+            if ui.button(mx, y + 7.0, more_w - 2.0, h - 14.0, "Mais", false) {
+                acts.push(Act::Drop(Drop::Menus, mx, y + h));
             }
-            self.hover_tip(ui, 300, "Fechar o editor (Alt+X)", rx - 80.0, y + h - 4.0);
+            if ui.hovered(mx, y, more_w, h) {
+                self.hover_tip(ui, 299, "Todas as ferramentas e comandos", mx, y + h);
+            }
         }
-        editor_icons::draw(
-            ui,
-            TbIcon::Power,
-            rx + close_w / 2.0,
-            y + 19.0,
-            22.0,
-            t.text,
-        );
-        if labels {
-            ui.text_c("Fechar", rx + close_w / 2.0, y + 44.0, 11.0, t.text);
+        let rx = w - 6.0 - close_w;
+        if ui.icon_button(
+            rx,
+            y,
+            close_w,
+            h,
+            Icon::Close,
+            "Fechar o editor (Alt+X)",
+            false,
+        ) {
+            acts.push(Act::Cmd(Cmd::Close));
         }
-        if let Some(l) = pending_label {
-            let label = format!("Enviar: {l}");
-            let pw = pend_w - 6.0;
-            let px = rx - pw - 8.0;
-            if ui.button(px, y + 8.0, pw, h - 16.0, &label, true) {
+        if let Some(label) = pending_label {
+            let px = rx - pending_w - 8.0;
+            let visible = if w < 600.0 {
+                std::borrow::Cow::Borrowed("Enviar")
+            } else {
+                elide(ui, &label, pending_w - 18.0, 13.0)
+            };
+            if ui.button(px, y + 7.0, pending_w, h - 14.0, &visible, true) {
                 acts.push(Act::Cmd(Cmd::SendPending));
             }
+            if ui.hovered(px, y, pending_w, h) {
+                self.hover_tip(ui, 300, &label, px, y + h);
+            }
         }
-        let _ = st;
     }
 
     fn hover_tip(&mut self, ui: &Ui, id: u64, text: &str, x: f32, y: f32) {
@@ -1312,10 +1382,12 @@ impl Workspace {
             return;
         };
         let size = ui.size();
+        let text = elide(ui, &text, size.x - 18.0, 12.0);
         let w = ui.text_width(&text, 12.0) + 14.0;
         let x = pos.x.min(size.x - w - 2.0).max(2.0);
-        ui.round_rect(x, pos.y, w, 22.0, 5.0, rgb(10, 12, 18));
-        ui.text(&text, x + 7.0, pos.y + 11.0, 12.0, rgb(240, 244, 250));
+        let y = pos.y.min(size.y - 26.0).max(2.0);
+        ui.round_rect(x, y, w, 22.0, 5.0, rgb(10, 12, 18));
+        ui.text(&text, x + 7.0, y + 11.0, 12.0, rgb(240, 244, 250));
     }
 
     // ------------------------------------------------------------------ drawing: tabs
@@ -1424,10 +1496,15 @@ impl Workspace {
 
     fn draw_palette(&mut self, ui: &mut Ui, y: f32, w: f32, acts: &mut Vec<Act>) {
         let t = ui.theme;
-        ui.rect(0.0, y, w, PALETTE_H, t.panel);
-        ui.rect(0.0, y + PALETTE_H - 1.0, w, 1.0, t.border);
+        let height = palette_height(w);
+        ui.rect(0.0, y, w, height, t.panel);
+        ui.rect(0.0, y + height - 1.0, w, 1.0, t.border);
         let by = y + 6.0;
-        let bw = 34.0;
+        let bw = if height > PALETTE_H {
+            ((w - 20.0) / 11.0 - 2.0).min(34.0)
+        } else {
+            34.0
+        };
         let mut x = 10.0;
         let tools = [
             (Tool::Marquee, Icon::Rect, "Selecionar área"),
@@ -1448,21 +1525,42 @@ impl Workspace {
             }
             x += bw + 2.0;
         }
-        x += 10.0;
+        let color_y = if height > PALETTE_H { y + 42.0 } else { by };
+        x = if height > PALETTE_H { 10.0 } else { x + 10.0 };
+        let picker_x = x;
+        ui.round_rect(
+            x,
+            color_y + 5.0,
+            28.0,
+            24.0,
+            4.0,
+            rgb(self.ts.color[0], self.ts.color[1], self.ts.color[2]),
+        );
+        ui.frame(x - 1.0, color_y + 4.0, 30.0, 26.0, 1.0, t.border);
+        if ui.hovered(x, color_y + 3.0, 30.0, 28.0) {
+            self.hover_tip(ui, 500, "Escolher cor da anotação", x, color_y + 32.0);
+            if ui.pressed {
+                acts.push(Act::Drop(Drop::Paint, x, color_y + 32.0));
+            }
+        }
+        x += 38.0;
         for c in PALETTE {
-            let hov = ui.hovered(x, by + 4.0, 20.0, 26.0);
-            ui.round_rect(x, by + 6.0, 20.0, 22.0, 5.0, rgb(c[0], c[1], c[2]));
+            if x + 20.0 > w - 122.0 {
+                break;
+            }
+            let hov = ui.hovered(x, color_y + 4.0, 20.0, 26.0);
+            ui.round_rect(x, color_y + 6.0, 20.0, 22.0, 5.0, rgb(c[0], c[1], c[2]));
             if self.ts.color == c {
-                ui.frame(x - 1.0, by + 5.0, 22.0, 24.0, 1.0, t.text);
+                ui.frame(x - 1.0, color_y + 5.0, 22.0, 24.0, 1.0, t.text);
             }
             if hov && ui.pressed {
                 acts.push(Act::Color(c));
             }
             x += 23.0;
         }
-        x += 8.0;
+        let step_x = (x + 8.0).min(w - 110.0).max(picker_x + 38.0);
         let mut wv = self.ts.width as i32;
-        if ui.stepper(x, by + 4.0, 100.0, &mut wv, 1, 40, 1, " px") {
+        if ui.stepper(step_x, color_y + 4.0, 100.0, &mut wv, 1, 40, 1, " px") {
             self.ts.width = wv as f32;
         }
     }
@@ -1475,6 +1573,7 @@ impl Workspace {
         let rows = grid.len().div_ceil(cols);
         let (w, h) = (cols as f32 * 26.0 + 12.0, rows as f32 * 26.0 + 12.0);
         let px = x.min(size.x - w - 4.0).max(4.0);
+        let y = y.min(size.y - h - STATUS_H - 4.0).max(4.0);
         ui.round_rect(px, y, w, h, 8.0, t.panel2);
         ui.frame(px, y, w, h, 0.5, t.border);
         for (i, c) in grid.iter().enumerate() {
@@ -1503,12 +1602,18 @@ impl Workspace {
         ui.rect(0.0, y, size.x, STATUS_H, t.panel);
         ui.rect(0.0, y, size.x, 1.0, t.border);
         let Some(e) = self.tabs.get(self.active) else {
-            ui.text("0 / 0", 10.0, y + STATUS_H / 2.0, 12.0, t.dim);
+            ui.text(
+                "Abra uma imagem ou use o menu Capturar",
+                10.0,
+                y + STATUS_H / 2.0,
+                12.0,
+                t.dim,
+            );
             return;
         };
         let (w, h) = e.size();
-        let mut s = format!(
-            "{} / {}     Tamanho: {} x {}     Zoom: {}%",
+        let mut details = format!(
+            "Imagem {} de {}   {} × {} px   Zoom {}%",
             self.active + 1,
             self.tabs.len(),
             w,
@@ -1516,19 +1621,27 @@ impl Workspace {
             e.zoom_percent()
         );
         if let Some(sel) = e.selection() {
-            s.push_str(&format!("     Seleção: {} x {}", sel.rect.2, sel.rect.3));
+            details.push_str(&format!("   Seleção {} × {} px", sel.rect.2, sel.rect.3));
         }
-        ui.text(&s, 10.0, y + STATUS_H / 2.0, 12.0, t.dim);
-        if let Some((px, py, c)) = e.hover {
-            ui.text_r(
-                &format!("({px}, {py})   RGB {} {} {}", c[0], c[1], c[2]),
-                size.x - 10.0,
-                y + STATUS_H / 2.0,
-                12.0,
-                t.dim,
-            );
-        } else if e.dirty {
-            ui.text_r("modificada", size.x - 10.0, y + STATUS_H / 2.0, 12.0, t.dim);
+        let right = if size.x >= 800.0 {
+            e.hover
+                .map(|(px, py, c)| format!("({px}, {py})   RGB {} {} {}", c[0], c[1], c[2]))
+        } else {
+            None
+        };
+        let right = right
+            .as_deref()
+            .unwrap_or(if e.dirty { "Modificada" } else { "" });
+        let right_w = if right.is_empty() {
+            0.0
+        } else {
+            ui.text_width(right, 12.0) + 18.0
+        };
+        let left = elide(ui, &details, size.x - right_w - 20.0, 12.0);
+        ui.text(&left, 10.0, y + STATUS_H / 2.0, 12.0, t.dim);
+        ui.text_r(right, size.x - 10.0, y + STATUS_H / 2.0, 12.0, t.dim);
+        if ui.hovered(0.0, y, size.x - right_w, STATUS_H) {
+            self.hover_tip(ui, 501, &details, 10.0, y - 30.0);
         }
     }
 
@@ -1578,13 +1691,32 @@ impl Workspace {
         self.ts.tool = tool;
     }
 
+    /// Include the ribbon-only selection commands when the ribbon is compacted.
+    fn menu_items(&self, index: usize, state: &MenuState) -> Vec<MenuItem> {
+        let mut items = menus::menu(index, state);
+        if index == 2 {
+            items.push(MenuItem::sep());
+            items.push(
+                MenuItem::sub(
+                    "Forma da seleção",
+                    menus::shape_menu(self.ts.shape.u8_shape()),
+                )
+                .enabled(state.has_doc),
+            );
+            items.push(
+                MenuItem::item(Cmd::PaintFill.id(), "Pintar seleção").enabled(state.has_selection),
+            );
+        }
+        items
+    }
+
     /// Open the menu under a menu-bar header; the other headers switch menus while it is open.
     fn open_menu(&mut self, idx: usize, ui: &Ui, st: &Settings) {
         let Some(&(tx, _)) = self.title_x.get(idx) else {
             return;
         };
         let state = self.menu_state(st, ui.time);
-        let items = menus::menu(idx, &state);
+        let items = self.menu_items(idx, &state);
         let hops: Vec<(usize, [f32; 4])> = self
             .title_x
             .iter()
@@ -1597,6 +1729,15 @@ impl Workspace {
 
     fn dropdown(&mut self, d: Drop, x: f32, y: f32, ui: &Ui, st: &Settings) {
         match d {
+            Drop::Menus => {
+                let state = self.menu_state(st, ui.time);
+                let items = menus::MENU_TITLES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, title)| MenuItem::sub(title, self.menu_items(i, &state)))
+                    .collect();
+                self.modal = Some(Modal::menu(WsTag::Menu, items, vec2(x, y), Vec::new()));
+            }
             Drop::Paint => self.popover = Some(Popover::Colors { x, y: y + 2.0 }),
             Drop::Shape => {
                 let items = menus::shape_menu(self.ts.shape.u8_shape());
