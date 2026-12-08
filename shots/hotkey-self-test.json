@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "steps": [
+    {
+      "step": "move",
+      "passed": true,
+      "detail": "selecionou uma região 48×32"
+    },
+    {
+      "step": "act",
+      "passed": true,
+      "detail": "PNG válido salvo em shots\\self-test-capture.png"
+    },
+    {
+      "step": "hud",
+      "passed": true,
+      "detail": "modos, destino, formato, atraso e borda são exibidos"
+    }
+  ]
+}

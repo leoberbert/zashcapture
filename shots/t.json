@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "steps": [
+    {
+      "step": "move",
+      "passed": true,
+      "detail": "área 1920×1080 selecionada"
+    },
+    {
+      "step": "act",
+      "passed": true,
+      "detail": "PNG salvo em C:\\Users\\leo4b\\Pictures\\ZashCapture\\ZashCapture-1796080058960.png"
+    },
+    {
+      "step": "hud",
+      "passed": true,
+      "detail": "Barra e onze ações desenhadas"
+    }
+  ]
+}
