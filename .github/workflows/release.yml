@@ -62,8 +62,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Bibliotecas de compilação
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl1-mesa-dev libasound2-dev librsvg2-bin
-      - run: cargo test --release
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl1-mesa-dev libasound2-dev librsvg2-bin xvfb libgl1-mesa-dri
+      # servidor X virtual: os testes do gravador capturam a tela de verdade
+      - run: xvfb-run -a cargo test --release
       - run: cargo build --release
       - name: AppImage
         env:
