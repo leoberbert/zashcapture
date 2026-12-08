@@ -56,7 +56,7 @@ fn window_conf() -> Conf {
         window_height: BAR_H,
         window_resizable: false,
         high_dpi: false,
-        sample_count: 1,
+        sample_count: 4,
         #[cfg(not(windows))]
         icon: Some(miniquad::conf::Icon {
             small: win::app_icon_rgba(16).try_into().unwrap(),

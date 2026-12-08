@@ -1,6 +1,6 @@
 [package]
 name = "zashcapture"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "ZashCapture - screen capture, annotate and record for Windows and Linux"
 
