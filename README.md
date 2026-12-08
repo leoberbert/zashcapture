@@ -1,5 +1,3 @@
-This build contains the original game's own files, for the private use of the person who owns the game, on their own computer. It must not be shared or published.
-
 # ZashCapture
 
 ZashCapture é um utilitário compacto de captura de tela para Windows, reconstruído de forma independente a partir de evidências funcionais do FastStone Capture 8.2. Nenhum arquivo visual, marca ou código do aplicativo de referência foi incorporado.
