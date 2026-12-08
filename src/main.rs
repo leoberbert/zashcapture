@@ -21,9 +21,15 @@ mod scroll;
 mod selection;
 mod settings;
 mod settings_ui;
+#[cfg(not(windows))]
+mod snap_tools;
 mod textstyle;
 mod tools;
 mod ui;
+#[cfg(windows)]
+mod win;
+#[cfg(not(windows))]
+#[path = "win_linux.rs"]
 mod win;
 mod workspace;
 
@@ -51,8 +57,16 @@ fn window_conf() -> Conf {
         window_resizable: false,
         high_dpi: false,
         sample_count: 1,
+        #[cfg(not(windows))]
+        icon: Some(miniquad::conf::Icon {
+            small: win::app_icon_rgba(16).try_into().unwrap(),
+            medium: win::app_icon_rgba(32).try_into().unwrap(),
+            big: win::app_icon_rgba(64).try_into().unwrap(),
+        }),
         platform: miniquad::conf::Platform {
             blocking_event_loop: false,
+            #[cfg(not(windows))]
+            linux_wm_class: win::WM_CLASS,
             ..Default::default()
         },
         ..Default::default()
@@ -126,6 +140,9 @@ enum Screen {
     Settings(Box<SettingsDlg>),
     Caption(Box<CaptionPrompt>),
     Recorder,
+    /// A screen tool running on a frozen picture of the screen (systems without Win32 overlays).
+    #[cfg(not(windows))]
+    Tool(Box<snap_tools::Session>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -199,7 +216,11 @@ impl App {
         }
         let (tray_tx, tray_rx) = mpsc::channel();
         let tray = if screenshot.is_none() {
-            win::Tray::start(tray_tx, "ZashCapture")
+            #[cfg(windows)]
+            let t = win::Tray::start(tray_tx, "ZashCapture");
+            #[cfg(not(windows))]
+            let t = win::Tray::start_with_menu(tray_tx, "ZashCapture", Self::tray_menu());
+            t
         } else {
             None
         };
@@ -413,6 +434,11 @@ impl App {
     fn hide_to_tray(&mut self) {
         self.remember_toolbar_pos();
         let _ = self.settings.save();
+        if self._tray.is_none() {
+            // No notification icon to bring the window back: minimise instead of hiding it.
+            win::minimize(self.hwnd);
+            return;
+        }
         self.hidden = true;
         win::hide_window(self.hwnd);
     }
@@ -453,6 +479,8 @@ impl App {
             Screen::Recorder if !self.recorder.is_recording() => self.toolbar_window(),
             // the caption prompt treats the close as "Sem legenda" (see draw_caption)
             Screen::Recorder | Screen::Caption(_) | Screen::Overlay(_) => {}
+            #[cfg(not(windows))]
+            Screen::Tool(_) => {}
         }
     }
 
@@ -478,6 +506,8 @@ impl App {
             Screen::Recorder if self.recorder.is_recording() => "Gravando…",
             Screen::Recorder => "Gravador de tela",
             Screen::Toolbar | Screen::Overlay(_) => "ZashCapture",
+            #[cfg(not(windows))]
+            Screen::Tool(_) => "ZashCapture",
         }
     }
 
@@ -646,6 +676,7 @@ impl App {
                     win::capture_rect(r.0, r.1, r.2, r.3, self.settings.include_cursor)
                 }
             }
+            #[cfg(windows)]
             Action::ActiveWindow => {
                 // A toolbar click makes ZashCapture the foreground window, so fall back to the last other one.
                 let target = win::foreground_top_level()
@@ -657,12 +688,71 @@ impl App {
                         win::capture_rect(r.0, r.1, r.2, r.3, self.settings.include_cursor)
                     })
             }
+            #[cfg(not(windows))]
+            Action::ActiveWindow => win::capture_active_window(
+                self.hwnd,
+                self.last_external,
+                self.settings.include_cursor,
+            ),
             _ => return,
         };
         match result {
             Ok(s) => self.deliver(s, ui),
             Err(e) => ui.toast(e, true),
         }
+    }
+
+    /// Freeze the screen and run a screen tool on it.
+    #[cfg(not(windows))]
+    fn begin_tool(&mut self, a: Action, ui: &mut Ui) {
+        use snap_tools::{Backdrop, Session, Tool};
+        self.remember_toolbar_pos();
+        let (shot, rect) = match win::capture_virtual(false) {
+            Ok(v) => v,
+            Err(e) => {
+                ui.toast(e, true);
+                self.toolbar_window();
+                return;
+            }
+        };
+        let backdrop = Backdrop::new(shot, (rect.0, rect.1));
+        let s = &self.settings;
+        let tool: Box<dyn Tool> = match a {
+            Action::Magnifier => Box::new(magnifier::snap::Lens::new(
+                s.magnifier.clone(),
+                &backdrop,
+                ui,
+            )),
+            Action::Crosshair => Box::new(crosshair::snap::Cross::new(
+                s.crosshair.clone(),
+                &backdrop,
+                ui,
+            )),
+            Action::ColorPicker => {
+                let mut cfg = s.picker.clone();
+                cfg.dark = s.dark_theme;
+                Box::new(picker::snap::Picker::new(cfg))
+            }
+            _ => Box::new(ruler::snap::Ruler::new(s.ruler, &backdrop)),
+        };
+        self.screen = Screen::Tool(Box::new(Session {
+            action: a,
+            backdrop,
+            tool,
+        }));
+        win::set_overlay(self.hwnd, rect);
+        self.hidden = false;
+    }
+
+    /// End the running screen tool, keep what it remembers and bring the toolbar back.
+    #[cfg(not(windows))]
+    fn close_tool(&mut self) {
+        let Screen::Tool(s) = std::mem::replace(&mut self.screen, Screen::Toolbar) else {
+            return;
+        };
+        s.tool.save(&mut self.settings);
+        let _ = self.settings.save();
+        self.toolbar_window();
     }
 
     fn begin_overlay(&mut self, kind: SelectKind, purpose: Purpose, ui: &mut Ui) {
@@ -714,6 +804,14 @@ impl App {
     }
 
     fn action(&mut self, a: Action, ui: &mut Ui) {
+        #[cfg(not(windows))]
+        if let Screen::Tool(s) = &self.screen {
+            // the tool's own shortcut or button toggles it off; nothing else starts meanwhile
+            if s.action == a {
+                self.close_tool();
+            }
+            return;
+        }
         let capture_kind = matches!(
             a,
             Action::ActiveWindow
@@ -752,14 +850,26 @@ impl App {
                 Some(s) => self.open_editor(s, "Área de transferência"),
                 None => ui.toast("A área de transferência não contém uma imagem", true),
             },
+            #[cfg(windows)]
             Action::ColorPicker if !self.tools.picker_running() => {
                 // the picker freezes a copy of the screen: keep the toolbar out of it
                 win::hide_window(self.hwnd);
                 self.tool_start = Some((a, get_time() + 0.3));
             }
+            #[cfg(windows)]
             Action::Magnifier | Action::ColorPicker | Action::Crosshair | Action::Ruler => {
                 if let Err(e) = self.tools.toggle(a, &mut self.settings) {
                     ui.toast(e, true);
+                }
+            }
+            #[cfg(not(windows))]
+            Action::Magnifier | Action::ColorPicker | Action::Crosshair | Action::Ruler => {
+                if matches!(self.screen, Screen::Toolbar) {
+                    // the tool freezes a picture of the screen: keep the toolbar out of it
+                    win::hide_window(self.hwnd);
+                    self.tool_start = Some((a, get_time() + 0.4));
+                } else {
+                    ui.toast("Volte à barra principal para usar esta ferramenta", true);
                 }
             }
             Action::ActivateToolbar => {
@@ -1650,6 +1760,14 @@ fn arg(name: &str) -> Option<PathBuf> {
         .and_then(|i| a.get(i + 1))
         .map(PathBuf::from)
 }
+/// `ZASHCAPTURE_TEST_POINTER=x,y`: pointer position used by the automated modes.
+#[cfg(not(windows))]
+fn test_pointer() -> Option<(f32, f32)> {
+    let v = std::env::var("ZASHCAPTURE_TEST_POINTER").ok()?;
+    let (x, y) = v.split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
 fn flag(name: &str) -> bool {
     std::env::args().any(|x| x == name)
 }
@@ -1694,6 +1812,34 @@ async fn main() {
         }
         ui.set_dark(app.settings.dark_theme);
         ui.begin();
+        #[cfg(not(windows))]
+        if let Some((x, y)) = test_pointer() {
+            ui.pointer = vec2(x, y);
+            ui.mouse = ui.pointer;
+        }
+        #[cfg(not(windows))]
+        if app.automated {
+            // Test hooks of the automated modes: a fixed pointer and one click, since a headless
+            // run has no input device. `--screenshot-tool` starts a screen tool on the frozen screen.
+            if app.frames == 6 && std::env::var_os("ZASHCAPTURE_TEST_CLICK").is_some() {
+                ui.pressed = true;
+            }
+            if app.frames == 4 && std::env::var_os("ZASHCAPTURE_TEST_EDITOR").is_some() {
+                app.open_editor(Shot::filled(800, 500, [60, 90, 140, 255]), "Teste");
+            }
+            if app.frames == 4 {
+                let tool = arg("--screenshot-tool").and_then(|t| match t.to_str()? {
+                    "magnifier" => Some(Action::Magnifier),
+                    "picker" => Some(Action::ColorPicker),
+                    "crosshair" => Some(Action::Crosshair),
+                    "ruler" => Some(Action::Ruler),
+                    _ => None,
+                });
+                if let Some(a) = tool {
+                    app.begin_tool(a, &mut ui);
+                }
+            }
+        }
         if !app.automated {
             while let Ok(id) = app.hotkey_rx.try_recv() {
                 if app.settings.hotkeys_enabled && !matches!(app.screen, Screen::Settings(_)) {
@@ -1706,18 +1852,23 @@ async fn main() {
                 match ev {
                     TrayEvent::Toggle => app.toggle_visibility(),
                     TrayEvent::Menu(x, y) => app.open_tray_menu((x, y), &ui),
+                    #[cfg(not(windows))]
+                    TrayEvent::Command(id) => app.menu_choice(id, &mut ui),
                 }
             }
         }
         if let Some((a, at)) = app.tool_start {
             if get_time() >= at {
                 app.tool_start = None;
+                #[cfg(windows)]
                 if let Err(e) = app.tools.toggle(a, &mut app.settings) {
                     ui.toast(e, true);
                     if !app.hidden {
                         win::show_window(app.hwnd);
                     }
                 }
+                #[cfg(not(windows))]
+                app.begin_tool(a, &mut ui);
             }
         }
         if app.tools.poll(&mut app.settings) && !app.hidden && app.tool_start.is_none() {
@@ -1785,6 +1936,8 @@ async fn main() {
         let screen_cursor = match &app.screen {
             Screen::Overlay(o) if o.kind == SelectKind::Window => win::Cursor::Hand,
             Screen::Overlay(_) => win::Cursor::Cross,
+            #[cfg(not(windows))]
+            Screen::Tool(s) => s.tool.cursor(),
             _ => win::Cursor::Arrow,
         };
         let cursor = chrome_cursor.unwrap_or(screen_cursor);
@@ -1816,6 +1969,16 @@ async fn main() {
                             app.start_scroll(r);
                         }
                     }
+                }
+            }
+            #[cfg(not(windows))]
+            Screen::Tool(_) => {
+                let keep = match &mut app.screen {
+                    Screen::Tool(s) => s.frame(&mut ui),
+                    _ => true,
+                };
+                if !keep {
+                    app.close_tool();
                 }
             }
             Screen::Editor => match app.workspace.frame(&mut ui, &mut app.settings, app.hwnd) {

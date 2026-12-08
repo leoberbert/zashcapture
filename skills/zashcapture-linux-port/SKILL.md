@@ -17,9 +17,9 @@ ZashCapture is an independent Rust rebuild of a Windows screen-capture utility (
 - Preserve CLI flags: `--self-test <file.json>`, `--screenshot <file.png>`, `--screenshot-settings <file.png>`, `--minimized`.
 - Tests: `cargo test --release` (≈203 pass, 1 ignored on Windows). Required before finishing: `cargo fmt`, `cargo build --release`, tests, `--self-test`, `--screenshot` plus visual inspection of the PNG.
 
-## Current state: nothing compiles off Windows yet
+## Current state: Linux builds and runs (X11/XWayland); see gaps below
 
-`src/win.rs` and five other modules import `windows_sys` unconditionally, and the app is organised around Win32 native windows. A Linux build needs a platform layer, not a patch. Do it in this order and keep Windows building at every step (`#[cfg(windows)]` / `#[cfg(target_os = "linux")]`, one `platform` module with identical function signatures per OS).
+Done: `src/win_linux.rs` mirrors `win.rs` (selected in `main.rs` by `cfg`), the Win32 tool overlays are `cfg(windows)` with unavailable stubs, fonts/paths/clipboard/printing/autostart/recorder audio are ported. Magnifier, colour picker, crosshair and ruler run on a frozen full-screen picture inside the main window (`snap` submodules, `snap_tools.rs`); the tray is a StatusNotifierItem (`ksni`). Still open: live (non-frozen) X11 overlays for the tools, Wayland portals/PipeWire (continuous capture, global shortcuts), window list on pure Wayland, HiDPI, packaging beyond the `.desktop` file. `win.rs` was left untouched, so its hotkey/VK table is duplicated in `win_linux.rs`; keep both in sync. The text below is the original plan and stays the reference for the open items; keep Windows building at every step (`#[cfg(windows)]` / `#[cfg(not(windows))]`).
 
 ### Platform surface to re-implement (everything the rest of the code calls via `win::`)
 

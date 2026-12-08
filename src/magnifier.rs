@@ -6,18 +6,26 @@
 //! The window is excluded from screen capture, so the screen DC always shows what lies
 //! beneath it and the magnified picture never feeds back into itself.
 
+// Win32 overlays: on other systems only the portable model/config helpers are used.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
+
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Once};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::*;
+#[cfg(windows)]
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(windows)]
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_RBUTTON, VK_RIGHT, VK_UP,
 };
+#[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 type Rect = (i32, i32, i32, i32); // x, y, w, h
@@ -279,6 +287,7 @@ impl Drop for RunningGuard {
     }
 }
 
+#[cfg(windows)]
 pub fn start(mut cfg: MagnifierConfig) -> Result<MagnifierHandle, String> {
     cfg.sanitize();
     let stop = Arc::new(AtomicBool::new(false));
@@ -320,13 +329,17 @@ pub fn start(mut cfg: MagnifierConfig) -> Result<MagnifierHandle, String> {
 
 // ------------------------------------------------------------------ window
 
+#[cfg(windows)]
 const CLASS_NAME: &str = "ZashMagnifier";
+#[cfg(windows)]
 static CLASS: Once = Once::new();
 
+#[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn lens_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => 1,
@@ -343,6 +356,7 @@ unsafe extern "system" fn lens_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
 }
 
+#[cfg(windows)]
 struct Lens {
     hwnd: HWND,
     screen: HDC,
@@ -356,6 +370,7 @@ struct Lens {
     pos: (i32, i32),
 }
 
+#[cfg(windows)]
 impl Lens {
     /// SAFETY: must be called on the thread that will run the message loop.
     unsafe fn create(cfg: &MagnifierConfig) -> Result<Lens, String> {
@@ -552,6 +567,7 @@ impl Lens {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Lens {
     fn drop(&mut self) {
         // SAFETY: handles were created by `create` on this same thread and are released once.
@@ -565,6 +581,7 @@ impl Drop for Lens {
     }
 }
 
+#[cfg(windows)]
 /// SAFETY: runs on the thread that owns `lens`.
 unsafe fn run_loop(mut lens: Lens, cfg: &MagnifierConfig, stop: &AtomicBool) {
     let t0 = Instant::now();
@@ -627,12 +644,264 @@ unsafe fn run_loop(mut lens: Lens, cfg: &MagnifierConfig, stop: &AtomicBool) {
     }
 }
 
+// ------------------------------------------------------------------ frozen-screen version
+
+/// Magnifier on a frozen picture of the screen (systems without Win32 overlay windows).
+#[cfg(not(windows))]
+pub mod snap {
+    use super::*;
+    use crate::settings::Settings;
+    use crate::snap_tools::{hint_bar, Backdrop, Tool};
+    use crate::ui::Ui;
+    use macroquad::math::Rect;
+    use macroquad::miniquad::{UniformDesc, UniformType};
+    use macroquad::prelude::*;
+
+    const VERTEX: &str = "#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying highp vec2 uv;
+varying lowp vec4 color;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1.0);
+    color = color0 / 255.0;
+    uv = texcoord;
+}";
+
+    /// Clips the picture to the lens shape (rounded rectangle, rectangle or ellipse), optionally
+    /// inverts the colours and paints the accent border. `Lens` = size, corner radius, shape.
+    const FRAGMENT: &str = "#version 100
+precision highp float;
+varying lowp vec4 color;
+varying highp vec2 uv;
+uniform sampler2D Texture;
+uniform vec4 Src;
+uniform vec4 Lens;
+uniform vec4 Style;
+uniform vec4 Border;
+void main() {
+    vec2 p = (uv - Src.xy) / Src.zw;
+    vec2 q = (p - 0.5) * Lens.xy;
+    float d;
+    if (Lens.w > 1.5) {
+        vec2 r = Lens.xy * 0.5;
+        d = (length(q / r) - 1.0) * min(r.x, r.y);
+    } else {
+        vec2 a = abs(q) - (Lens.xy * 0.5 - vec2(Lens.z));
+        d = length(max(a, 0.0)) + min(max(a.x, a.y), 0.0) - Lens.z;
+    }
+    if (d > 0.0) {
+        discard;
+    }
+    vec4 c = texture2D(Texture, uv);
+    if (Style.x > 0.5) {
+        c.rgb = 1.0 - c.rgb;
+    }
+    if (Style.y > 0.0 && d > -Style.y) {
+        c = Border;
+    }
+    gl_FragColor = vec4(c.rgb, 1.0);
+}";
+
+    pub struct Lens {
+        cfg: MagnifierConfig,
+        anchor: (i32, i32),
+        /// Arrow-key offset from the real pointer; cleared when the mouse moves.
+        offset: (i32, i32),
+        last_mouse: Vec2,
+        repeat: RepeatState,
+        t0: Instant,
+        material: Option<Material>,
+    }
+
+    impl Lens {
+        pub fn new(mut cfg: MagnifierConfig, bd: &Backdrop, ui: &Ui) -> Lens {
+            cfg.sanitize();
+            let material = load_material(
+                ShaderSource::Glsl {
+                    vertex: VERTEX,
+                    fragment: FRAGMENT,
+                },
+                MaterialParams {
+                    uniforms: ["Src", "Lens", "Style", "Border"]
+                        .map(|n| UniformDesc::new(n, UniformType::Float4))
+                        .to_vec(),
+                    ..Default::default()
+                },
+            )
+            .ok();
+            Lens {
+                cfg,
+                anchor: bd.cursor(ui),
+                offset: (0, 0),
+                last_mouse: vec2(f32::NAN, f32::NAN),
+                repeat: RepeatState::default(),
+                t0: Instant::now(),
+                material,
+            }
+        }
+
+        fn draw_lens(
+            &self,
+            bd: &Backdrop,
+            src: Rect,
+            dest: (f32, f32, f32, f32),
+            size: (i32, i32),
+            k: f32,
+        ) {
+            let (tw, th) = (bd.shot.w as f32, bd.shot.h as f32);
+            bd.texture.set_filter(if self.cfg.smooth {
+                FilterMode::Linear
+            } else {
+                FilterMode::Nearest
+            });
+            if let Some(m) = &self.material {
+                let full = self.cfg.size == 0;
+                let shape = Shape::from_style(self.cfg.style);
+                let (radius, code) = if full {
+                    (0.0, 1.0)
+                } else {
+                    match shape {
+                        Shape::Rounded => (corner_diameter(size) as f32 / 2.0 / k, 0.0),
+                        Shape::Rect => (0.0, 1.0),
+                        Shape::Ellipse => (0.0, 2.0),
+                    }
+                };
+                let border = if self.cfg.border && !full {
+                    BORDER_PX as f32
+                } else {
+                    0.0
+                };
+                m.set_uniform("Src", vec4(src.x / tw, src.y / th, src.w / tw, src.h / th));
+                m.set_uniform("Lens", vec4(dest.2, dest.3, radius, code));
+                m.set_uniform(
+                    "Style",
+                    vec4(if self.cfg.negative { 1.0 } else { 0.0 }, border, 0.0, 0.0),
+                );
+                m.set_uniform("Border", vec4(0.0, 120.0 / 255.0, 215.0 / 255.0, 1.0));
+                gl_use_material(m);
+            }
+            draw_texture_ex(
+                &bd.texture,
+                dest.0,
+                dest.1,
+                WHITE,
+                DrawTextureParams {
+                    dest_size: Some(vec2(dest.2, dest.3)),
+                    source: Some(src),
+                    ..Default::default()
+                },
+            );
+            if self.material.is_some() {
+                gl_use_default_material();
+            }
+            bd.texture.set_filter(FilterMode::Linear);
+        }
+    }
+
+    impl Tool for Lens {
+        fn frame(&mut self, ui: &mut Ui, bd: &Backdrop) -> bool {
+            if is_key_pressed(KeyCode::Escape)
+                || is_mouse_button_pressed(MouseButton::Left)
+                || is_mouse_button_pressed(MouseButton::Right)
+            {
+                return false;
+            }
+            let k = bd.k();
+            let bounds = bd.bounds();
+            if ui.mouse != self.last_mouse {
+                self.last_mouse = ui.mouse;
+                self.offset = (0, 0);
+            }
+            let base = bd.cursor(ui);
+            if self.cfg.arrow_keys {
+                let keys = [
+                    is_key_down(KeyCode::Left),
+                    is_key_down(KeyCode::Right),
+                    is_key_down(KeyCode::Up),
+                    is_key_down(KeyCode::Down),
+                ];
+                let (dx, dy) = nudge(keys, self.t0.elapsed().as_millis() as u64, &mut self.repeat);
+                self.offset = (self.offset.0 + dx, self.offset.1 + dy);
+            }
+            let cursor = (
+                clamp_axis(base.0 + self.offset.0, bounds.0, 1, bounds.2),
+                clamp_axis(base.1 + self.offset.1, bounds.1, 1, bounds.3),
+            );
+            let focus = if self.cfg.select_area {
+                self.anchor
+            } else {
+                cursor
+            };
+            let full = self.cfg.size == 0;
+            let size = lens_size(&self.cfg, bounds);
+            let src = source_rect(focus, size, self.cfg.zoom, bounds);
+            let at = if full {
+                (0, 0)
+            } else if self.cfg.select_area {
+                let r = lens_rect_centered(focus, size, bounds);
+                (r.0, r.1)
+            } else {
+                let r = lens_rect(cursor, size, bounds);
+                (r.0, r.1)
+            };
+            let dest = if full {
+                (0.0, 0.0, screen_width(), screen_height())
+            } else {
+                (
+                    at.0 as f32 / k,
+                    at.1 as f32 / k,
+                    size.0 as f32 / k,
+                    size.1 as f32 / k,
+                )
+            };
+            if !full {
+                bd.draw_full(WHITE);
+            }
+            self.draw_lens(
+                bd,
+                Rect::new(src.0 as f32, src.1 as f32, src.2 as f32, src.3 as f32),
+                dest,
+                size,
+                k,
+            );
+
+            if self.cfg.crosshair {
+                let (mark, arm) = if full {
+                    (map_point(cursor, src, size), Some(FULL_CROSS_ARM))
+                } else {
+                    (map_point(focus, src, size), None)
+                };
+                if let Some(c) = mark {
+                    for r in cross_rects(c, size, arm) {
+                        if r.2 > 0 && r.3 > 0 {
+                            let (x, y) = (dest.0 + r.0 as f32 / k, dest.1 + r.1 as f32 / k);
+                            let (w, h) = (r.2 as f32 / k, r.3 as f32 / k);
+                            draw_rectangle(x - 1.0, y - 1.0, w + 2.0, h + 2.0, BLACK);
+                            draw_rectangle(x, y, w, h, WHITE);
+                        }
+                    }
+                }
+            }
+            hint_bar(ui, "Lupa • clique ou Esc para fechar");
+            true
+        }
+
+        fn save(&self, _settings: &mut Settings) {}
+    }
+}
+
 // ------------------------------------------------------------------ tests
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use windows_sys::Win32::Foundation::RECT;
+    #[cfg(windows)]
     use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowRect};
 
     const B: Rect = (0, 0, 1920, 1080);
@@ -770,6 +1039,7 @@ mod tests {
         assert_eq!(nudge([false, true, false, false], 5010, &mut st), (0, 0));
     }
 
+    #[cfg(windows)]
     fn windows_of_class(class: &str) -> Vec<(isize, RECT)> {
         struct Ctx(Vec<u16>, Vec<(isize, RECT)>);
         unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> i32 {
@@ -789,6 +1059,7 @@ mod tests {
         ctx.1
     }
 
+    #[cfg(windows)]
     #[test]
     fn windows_are_created_and_removed() {
         crate::win::init_dpi();

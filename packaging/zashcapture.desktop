@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ZashCapture
+Comment=Captura, anotação e gravação de tela
+Exec=zashcapture
+Icon=zashcapture
+Terminal=false
+Categories=Graphics;Utility;
+StartupWMClass=zashcapture

@@ -65,6 +65,8 @@ impl RecorderUi {
 
     /// Begin recording `rect` into the configured video folder.
     pub fn start(&mut self, rect: win::Rect4, s: &Settings) -> Result<(), String> {
+        #[cfg(not(windows))]
+        win::continuous_capture()?;
         let dir = crate::output::expand_vars(&s.video_dir);
         let path = recorder::default_video_name(&dir, win::local_time_fields());
         let opts = recorder::Options {

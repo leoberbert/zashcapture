@@ -207,7 +207,11 @@ impl SettingsDlg {
         ui.checkbox(
             x,
             y,
-            "Iniciar com o Windows (minimizado na bandeja)",
+            if cfg!(windows) {
+                "Iniciar com o Windows (minimizado na bandeja)"
+            } else {
+                "Iniciar com a sessão (minimizado)"
+            },
             &mut d.run_at_startup,
         );
         y += 32.0;
@@ -219,7 +223,14 @@ impl SettingsDlg {
             190.0,
             y,
             330.0,
-            &["Encerrar o programa", "Minimizar para a bandeja"],
+            &[
+                "Encerrar o programa",
+                if cfg!(windows) {
+                    "Minimizar para a bandeja"
+                } else {
+                    "Minimizar a janela"
+                },
+            ],
             &mut c,
         ) {
             d.close_to_tray = c == 1;

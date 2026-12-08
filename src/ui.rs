@@ -923,11 +923,22 @@ impl AlphaBlend for Color {
 
 /// Segoe UI from the user's own Windows installation (not bundled); falls back to macroquad's built-in font.
 pub fn load_system_font() -> Option<Font> {
-    for path in [
+    #[cfg(windows)]
+    let paths: Vec<std::path::PathBuf> = [
         r"C:\Windows\Fonts\segoeui.ttf",
         r"C:\Windows\Fonts\arial.ttf",
         r"C:\Windows\Fonts\tahoma.ttf",
-    ] {
+    ]
+    .iter()
+    .map(std::path::PathBuf::from)
+    .collect();
+    // fontconfig picks Segoe UI/Arial when installed, else a free metric-compatible sans face
+    #[cfg(not(windows))]
+    let paths: Vec<std::path::PathBuf> = ["Segoe UI", "Arial", "sans-serif"]
+        .iter()
+        .filter_map(|f| crate::win::system_font_path(f, "Regular"))
+        .collect();
+    for path in paths {
         if let Ok(bytes) = std::fs::read(path) {
             if let Ok(f) = load_ttf_font_from_bytes(&bytes) {
                 return Some(f);

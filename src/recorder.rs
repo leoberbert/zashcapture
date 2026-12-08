@@ -6,12 +6,16 @@ use crate::img::{encode_jpeg, Shot};
 use crate::win::{self, Rect4};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
+#[cfg(not(windows))]
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows_sys::Win32::Media::Audio::*;
+#[cfg(windows)]
 use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 
 const MIN_DIM: i32 = 16;
@@ -20,9 +24,13 @@ const AUDIO_FORMAT: AudioFormat = AudioFormat {
     sample_rate: 44_100,
     bits: 16,
 };
+#[cfg(windows)]
 const AUDIO_BUFFERS: usize = 8;
 const AUDIO_BUFFER_BYTES: usize = 44_100 / 10 * 2; // 100 ms
 const MAX_CAPTURE_FAILURES: u32 = 300;
+
+#[cfg(not(windows))]
+const WAVE_MAPPER: u32 = u32::MAX;
 
 /// Microphone selection. `id == u32::MAX` (WAVE_MAPPER) is the system default input.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,6 +180,7 @@ pub fn default_video_name(dir: &str, time: [u16; 6]) -> PathBuf {
 
 // ------------------------------------------------------------------ audio (waveIn)
 
+#[cfg(windows)]
 /// Input devices usable for recording; empty when none.
 pub fn list_audio_inputs() -> Vec<AudioDevice> {
     // SAFETY: plain winmm queries; the caps struct is a valid, writable out-parameter.
@@ -197,6 +206,7 @@ pub fn list_audio_inputs() -> Vec<AudioDevice> {
     out
 }
 
+#[cfg(windows)]
 /// An open waveIn device with rotating buffers, polled via WHDR_DONE (no callbacks).
 struct AudioIn {
     h: HWAVEIN,
@@ -206,6 +216,7 @@ struct AudioIn {
     running: bool,
 }
 
+#[cfg(windows)]
 impl AudioIn {
     fn open(id: u32) -> Result<AudioIn, String> {
         let f = AUDIO_FORMAT;
@@ -302,6 +313,7 @@ impl AudioIn {
     }
 }
 
+#[cfg(windows)]
 impl Drop for AudioIn {
     fn drop(&mut self) {
         // SAFETY: reset returns all queued buffers, after which they can be unprepared and freed;
@@ -313,6 +325,130 @@ impl Drop for AudioIn {
                 drop(Box::from_raw(hdr));
             }
             waveInClose(self.h);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ audio (PulseAudio/PipeWire)
+
+/// Input devices usable for recording (`pactl`, monitors of outputs excluded); empty when none.
+#[cfg(not(windows))]
+pub fn list_audio_inputs() -> Vec<AudioDevice> {
+    audio_sources()
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| AudioDevice { id: i as u32, name })
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn audio_sources() -> Vec<String> {
+    let Ok(out) = Command::new("pactl")
+        .args(["list", "short", "sources"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.split('\t').nth(1))
+        .filter(|n| !n.ends_with(".monitor"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// A `parecord` child streaming raw 16-bit mono PCM. A reader thread drops the data while the
+/// recording is paused, so a paused span never reaches the file.
+#[cfg(not(windows))]
+struct AudioIn {
+    child: Child,
+    buf: Arc<Mutex<Vec<u8>>>,
+    capturing: Arc<AtomicBool>,
+    reader: Option<JoinHandle<()>>,
+}
+
+#[cfg(not(windows))]
+impl AudioIn {
+    fn open(id: u32) -> Result<AudioIn, String> {
+        let f = AUDIO_FORMAT;
+        let mut cmd = Command::new("parecord");
+        cmd.args([
+            "--raw",
+            "--format=s16le",
+            &format!("--rate={}", f.sample_rate),
+            &format!("--channels={}", f.channels),
+        ]);
+        if id != WAVE_MAPPER {
+            let name = audio_sources()
+                .into_iter()
+                .nth(id as usize)
+                .ok_or("Microfone não encontrado")?;
+            cmd.arg(format!("--device={name}"));
+        }
+        let mut child = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Não foi possível abrir o microfone (parecord): {e}"))?;
+        let mut out = child.stdout.take().ok_or("parecord sem saída")?;
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let capturing = Arc::new(AtomicBool::new(false));
+        let (b, c) = (buf.clone(), capturing.clone());
+        let reader = std::thread::spawn(move || {
+            use std::io::Read;
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = out.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                if c.load(Ordering::SeqCst) {
+                    b.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .extend_from_slice(&chunk[..n]);
+                }
+            }
+        });
+        Ok(AudioIn {
+            child,
+            buf,
+            capturing,
+            reader: Some(reader),
+        })
+    }
+
+    fn start(&mut self) -> Result<(), String> {
+        self.capturing.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        self.capturing.store(false, Ordering::SeqCst);
+    }
+
+    /// Pass the PCM received so far, in whole samples and `AUDIO_BUFFER_BYTES` pieces, to `sink`.
+    fn harvest<E>(&mut self, mut sink: impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
+        let data = {
+            let mut b = self.buf.lock().unwrap_or_else(|e| e.into_inner());
+            let whole = b.len() & !1;
+            b.drain(..whole).collect::<Vec<u8>>()
+        };
+        for piece in data.chunks(AUDIO_BUFFER_BYTES) {
+            sink(piece)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+impl Drop for AudioIn {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(r) = self.reader.take() {
+            let _ = r.join();
         }
     }
 }
@@ -491,9 +627,15 @@ fn worker(
     let frames = Frames { rect, opts };
 
     // SAFETY: balanced with timeEndPeriod below; only raises the timer resolution.
-    unsafe { timeBeginPeriod(1) };
+    #[cfg(windows)]
+    unsafe {
+        timeBeginPeriod(1)
+    };
     let result = record_loop(sh, &frames, &mut avi, &mut audio, ready);
-    unsafe { timeEndPeriod(1) };
+    #[cfg(windows)]
+    unsafe {
+        timeEndPeriod(1)
+    };
     drop(audio);
 
     {
@@ -742,6 +884,11 @@ mod tests {
 
     #[test]
     fn real_recording_produces_valid_mjpeg_avi() {
+        #[cfg(not(windows))]
+        if win::continuous_capture().is_err() {
+            println!("skipped: continuous capture needs an X11 session");
+            return;
+        }
         let dir = tmp("real");
         let path = dir.join("a.avi");
         let rec = Recorder::start(path.clone(), region(), opts(10)).expect("start");
@@ -776,6 +923,11 @@ mod tests {
 
     #[test]
     fn odd_region_gets_even_dimensions() {
+        #[cfg(not(windows))]
+        if win::continuous_capture().is_err() {
+            println!("skipped: continuous capture needs an X11 session");
+            return;
+        }
         let dir = tmp("odd");
         let path = dir.join("o.avi");
         let v = win::virtual_screen();
@@ -795,6 +947,11 @@ mod tests {
 
     #[test]
     fn pause_time_is_not_in_the_timeline() {
+        #[cfg(not(windows))]
+        if win::continuous_capture().is_err() {
+            println!("skipped: continuous capture needs an X11 session");
+            return;
+        }
         let dir = tmp("pause");
         let path = dir.join("p.avi");
         let rec = Recorder::start(path.clone(), region(), opts(10)).unwrap();
@@ -823,6 +980,11 @@ mod tests {
 
     #[test]
     fn dropping_recorder_leaves_valid_file() {
+        #[cfg(not(windows))]
+        if win::continuous_capture().is_err() {
+            println!("skipped: continuous capture needs an X11 session");
+            return;
+        }
         let dir = tmp("drop");
         let path = dir.join("d.avi");
         let rec = Recorder::start(path.clone(), region(), opts(15)).unwrap();
@@ -838,6 +1000,11 @@ mod tests {
 
     #[test]
     fn immediate_stop_still_writes_one_frame() {
+        #[cfg(not(windows))]
+        if win::continuous_capture().is_err() {
+            println!("skipped: continuous capture needs an X11 session");
+            return;
+        }
         let dir = tmp("imm");
         let path = dir.join("i.avi");
         Recorder::start(path.clone(), region(), opts(30))
@@ -881,6 +1048,11 @@ mod tests {
 
     #[test]
     fn audio_recording_interleaves_pcm() {
+        #[cfg(not(windows))]
+        if win::continuous_capture().is_err() {
+            println!("skipped: continuous capture needs an X11 session");
+            return;
+        }
         let devs = list_audio_inputs();
         if devs.is_empty() {
             println!("skipped: no audio device");

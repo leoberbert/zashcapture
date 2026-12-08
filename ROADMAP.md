@@ -58,8 +58,20 @@
 - [x] Documentar diagnóstico, arquitetura, paridade e lacunas.
 - [x] Manual textual do fluxo principal e matriz de paridade atualizados.
 
+## 11. Linux (pendências)
+
+- [x] Camada de plataforma X11, captura Wayland (niri/GNOME/wlroots/KDE), clipboard, impressão, fontes e autostart.
+- [x] Lupa, conta-gotas, mira e régua sobre imagem congelada; bandeja StatusNotifierItem; janela ativa por IPC (niri, Hyprland, sway).
+- [x] Ícone do aplicativo (`packaging/icons`) e CI.
+- [ ] Modo ao vivo das ferramentas de tela em X11.
+- [ ] PipeWire e portal de screencast (gravador e captura rolável no Wayland); portal GlobalShortcuts.
+- [ ] Janela ativa em GNOME e KDE; teste em Hyprland, sway, X11 puro, HiDPI e vários monitores.
+- [ ] Investigar o texto preto por esgotamento do atlas de fontes do Macroquad.
+- [ ] AppImage, `.deb`, AUR e workflow de release.
+
 ## 10. Distribuição
 
+- [x] Compilar e executar no Linux (X11/XWayland); `packaging/zashcapture.desktop`. Faltam AppImage/.deb e ícone próprio.
 - [ ] Gerar binário release assinado.
 - [ ] Criar instalador por usuário e desinstalação limpa.
 

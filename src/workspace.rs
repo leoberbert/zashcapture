@@ -2346,7 +2346,39 @@ impl Workspace {
     }
 }
 
+/// File manager showing the file: the FileManager1 D-Bus service selects it, `xdg-open` opens
+/// the folder otherwise.
+#[cfg(not(windows))]
+fn reveal_in_explorer(p: &std::path::Path) -> Result<(), String> {
+    let abs = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let uri = format!("file://{}", abs.display());
+    let shown = std::process::Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.FileManager1",
+            "--object-path",
+            "/org/freedesktop/FileManager1",
+            "--method",
+            "org.freedesktop.FileManager1.ShowItems",
+            &format!("['{uri}']"),
+            "",
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if shown || crate::win::open_with_shell("open", &abs.parent().unwrap_or(&abs).to_string_lossy())
+    {
+        Ok(())
+    } else {
+        Err("Não foi possível abrir o gerenciador de arquivos".into())
+    }
+}
+
 /// Native explorer window with the file selected.
+#[cfg(windows)]
 fn reveal_in_explorer(p: &std::path::Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     std::process::Command::new("explorer")

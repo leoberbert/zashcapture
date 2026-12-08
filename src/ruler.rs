@@ -1,6 +1,9 @@
 //! Screen Ruler: a borderless, topmost, draggable on-screen ruler (px / cm / in) living in its
 //! own native Win32 window on its own thread. It does not depend on the main toolbar window.
 
+// Win32 overlays: on other systems only the portable model/config helpers are used.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
+
 use crate::win;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -8,10 +11,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, Once};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::*;
+#[cfg(windows)]
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(windows)]
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+#[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 type Rect4 = (i32, i32, i32, i32); // x, y, w, h
@@ -392,6 +400,40 @@ impl Repeater {
     }
 }
 
+#[cfg(any(test, not(windows)))]
+/// Rectangle of a ruler dragged by (`dx`, `dy`) from `r0`: the body moves it, the end grips change
+/// the long axis (the opposite end stays put), always inside `bounds` and at least `MIN_LEN` long.
+pub fn drag_rect(hit: Hit, r0: Rect4, dx: i32, dy: i32, vertical: bool, bounds: Rect4) -> Rect4 {
+    let (start, len0) = if vertical { (r0.1, r0.3) } else { (r0.0, r0.2) };
+    let (lo, limit) = if vertical {
+        (bounds.1, bounds.3)
+    } else {
+        (bounds.0, bounds.2)
+    };
+    let d = if vertical { dy } else { dx };
+    match hit {
+        Hit::Body => clamp_into((r0.0 + dx, r0.1 + dy, r0.2, r0.3), bounds),
+        Hit::GripStart => {
+            let end = start + len0;
+            let ns = (start + d).clamp(lo, (end - MIN_LEN).max(lo));
+            if vertical {
+                (r0.0, ns, r0.2, end - ns)
+            } else {
+                (ns, r0.1, end - ns, r0.3)
+            }
+        }
+        Hit::GripEnd => {
+            let len = (len0 + d).clamp(MIN_LEN, (lo + limit - start).max(MIN_LEN));
+            if vertical {
+                (r0.0, r0.1, r0.2, len)
+            } else {
+                (r0.0, r0.1, len, r0.3)
+            }
+        }
+        _ => r0,
+    }
+}
+
 // ------------------------------------------------------------------ public handle
 
 pub struct RulerHandle {
@@ -425,6 +467,7 @@ impl Drop for RulerHandle {
     }
 }
 
+#[cfg(windows)]
 pub fn start(mut cfg: RulerConfig) -> Result<RulerHandle, String> {
     cfg.sanitize();
     let stop = Arc::new(AtomicBool::new(false));
@@ -449,6 +492,7 @@ pub fn start(mut cfg: RulerConfig) -> Result<RulerHandle, String> {
 
 // ------------------------------------------------------------------ window thread state
 
+#[cfg(windows)]
 #[derive(Clone, Copy)]
 struct St {
     cfg: RulerConfig,
@@ -463,6 +507,7 @@ struct St {
     font_vert: HFONT,
 }
 
+#[cfg(windows)]
 thread_local! {
     static ST: Cell<St> = Cell::new(St {
         cfg: RulerConfig { length: 500, vertical: false, unit: 0, color: 0, translucent: false },
@@ -478,10 +523,12 @@ thread_local! {
     static SHARED: RefCell<Option<Arc<Mutex<RulerConfig>>>> = const { RefCell::new(None) };
 }
 
+#[cfg(windows)]
 fn st() -> St {
     ST.with(|c| c.get())
 }
 
+#[cfg(windows)]
 fn upd(f: impl FnOnce(&mut St)) {
     ST.with(|c| {
         let mut s = c.get();
@@ -490,6 +537,7 @@ fn upd(f: impl FnOnce(&mut St)) {
     });
 }
 
+#[cfg(windows)]
 fn publish() {
     let cfg = st().cfg;
     let arc = SHARED.with(|s| s.borrow().clone());
@@ -498,14 +546,17 @@ fn publish() {
     }
 }
 
+#[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+#[cfg(windows)]
 fn rgb(c: [u8; 3]) -> u32 {
     c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16
 }
 
+#[cfg(windows)]
 fn system_dpi() -> u32 {
     // SAFETY: the screen DC is acquired and released within this block.
     unsafe {
@@ -523,6 +574,7 @@ fn system_dpi() -> u32 {
     }
 }
 
+#[cfg(windows)]
 fn make_font(px: i32, bold: bool, escapement: i32) -> HFONT {
     let face = wide("Segoe UI");
     // SAFETY: `face` is NUL terminated and outlives the call.
@@ -550,11 +602,13 @@ fn make_font(px: i32, bold: bool, escapement: i32) -> HFONT {
     }
 }
 
+#[cfg(windows)]
 fn point_i16(lp: LPARAM) -> (i32, i32) {
     let v = lp as u32;
     ((v & 0xFFFF) as i16 as i32, (v >> 16) as i16 as i32)
 }
 
+#[cfg(windows)]
 fn window_rect(hwnd: HWND) -> Rect4 {
     // SAFETY: RECT is plain data filled by the call.
     unsafe {
@@ -564,6 +618,7 @@ fn window_rect(hwnd: HWND) -> Rect4 {
     }
 }
 
+#[cfg(windows)]
 fn client_size(hwnd: HWND) -> (i32, i32) {
     // SAFETY: RECT is plain data filled by the call.
     unsafe {
@@ -573,6 +628,7 @@ fn client_size(hwnd: HWND) -> (i32, i32) {
     }
 }
 
+#[cfg(windows)]
 fn set_rect(hwnd: HWND, r: Rect4) {
     // SAFETY: plain window move/size on our own window.
     unsafe {
@@ -588,6 +644,7 @@ fn set_rect(hwnd: HWND, r: Rect4) {
     }
 }
 
+#[cfg(windows)]
 fn invalidate(hwnd: HWND) {
     // SAFETY: invalidates our own window.
     unsafe {
@@ -595,6 +652,7 @@ fn invalidate(hwnd: HWND) {
     }
 }
 
+#[cfg(windows)]
 fn apply_alpha(hwnd: HWND, translucent: bool) {
     // SAFETY: our own layered window.
     unsafe {
@@ -604,7 +662,9 @@ fn apply_alpha(hwnd: HWND, translucent: bool) {
 
 // ------------------------------------------------------------------ painting
 
+#[cfg(windows)]
 struct Pen(HPEN);
+#[cfg(windows)]
 impl Drop for Pen {
     fn drop(&mut self) {
         // SAFETY: the pen was created by `CreatePen` and is no longer selected.
@@ -614,6 +674,7 @@ impl Drop for Pen {
     }
 }
 
+#[cfg(windows)]
 fn line(dc: HDC, x1: i32, y1: i32, x2: i32, y2: i32) {
     // SAFETY: drawing on a valid memory DC.
     unsafe {
@@ -622,6 +683,7 @@ fn line(dc: HDC, x1: i32, y1: i32, x2: i32, y2: i32) {
     }
 }
 
+#[cfg(windows)]
 fn fill(dc: HDC, r: RECT, color: [u8; 3]) {
     // SAFETY: temporary brush created and deleted here.
     unsafe {
@@ -631,6 +693,7 @@ fn fill(dc: HDC, r: RECT, color: [u8; 3]) {
     }
 }
 
+#[cfg(windows)]
 fn frame(dc: HDC, r: RECT, color: [u8; 3]) {
     // SAFETY: temporary brush created and deleted here.
     unsafe {
@@ -640,6 +703,7 @@ fn frame(dc: HDC, r: RECT, color: [u8; 3]) {
     }
 }
 
+#[cfg(windows)]
 fn rc(l: i32, t: i32, r: i32, b: i32) -> RECT {
     RECT {
         left: l,
@@ -649,6 +713,7 @@ fn rc(l: i32, t: i32, r: i32, b: i32) -> RECT {
     }
 }
 
+#[cfg(windows)]
 fn text_size(dc: HDC, s: &str) -> (i32, i32) {
     let w: Vec<u16> = s.encode_utf16().collect();
     // SAFETY: slice pointer/length are valid; SIZE is plain data.
@@ -659,6 +724,7 @@ fn text_size(dc: HDC, s: &str) -> (i32, i32) {
     }
 }
 
+#[cfg(windows)]
 fn text_at(dc: HDC, x: i32, y: i32, s: &str) {
     let w: Vec<u16> = s.encode_utf16().collect();
     // SAFETY: slice pointer/length are valid.
@@ -667,6 +733,7 @@ fn text_at(dc: HDC, x: i32, y: i32, s: &str) {
     }
 }
 
+#[cfg(windows)]
 fn text_centered(dc: HDC, s: &str, mut r: RECT) {
     let w: Vec<u16> = s.encode_utf16().collect();
     // SAFETY: slice pointer/length are valid.
@@ -681,6 +748,7 @@ fn text_centered(dc: HDC, s: &str, mut r: RECT) {
     }
 }
 
+#[cfg(windows)]
 fn render(dc: HDC, w: i32, h: i32, s: &St) {
     let pal = palette(s.cfg.color);
     let vertical = s.cfg.vertical;
@@ -756,6 +824,7 @@ fn render(dc: HDC, w: i32, h: i32, s: &St) {
     }
 }
 
+#[cfg(windows)]
 fn draw_button(dc: HDC, r: RECT, kind: Hit, s: &St, pal: &Palette) {
     let hovered = s.hover == Some(kind);
     let bg = mix(pal.bg, pal.ink, if hovered { 0.22 } else { 0.07 });
@@ -819,6 +888,7 @@ fn draw_button(dc: HDC, r: RECT, kind: Hit, s: &St, pal: &Palette) {
     }
 }
 
+#[cfg(windows)]
 fn paint(hwnd: HWND) {
     // SAFETY: standard BeginPaint/EndPaint pair; the back buffer is released before returning.
     unsafe {
@@ -847,6 +917,7 @@ fn paint(hwnd: HWND) {
 
 // ------------------------------------------------------------------ actions
 
+#[cfg(windows)]
 fn perform(hwnd: HWND, hit: Hit) {
     match hit {
         Hit::Close => {
@@ -878,6 +949,7 @@ fn perform(hwnd: HWND, hit: Hit) {
     invalidate(hwnd);
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         // The window has no non-client area at all (borderless); WS_THICKFRAME only enables sizing.
@@ -964,8 +1036,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
+#[cfg(windows)]
 static REGISTER: Once = Once::new();
 
+#[cfg(windows)]
 fn register_class() {
     REGISTER.call_once(|| {
         let name = wide(CLASS);
@@ -982,6 +1056,7 @@ fn register_class() {
     });
 }
 
+#[cfg(windows)]
 fn create_window(cfg: &RulerConfig) -> Result<HWND, String> {
     register_class();
     let (sw, sh) = win::primary_screen();
@@ -1022,6 +1097,7 @@ fn create_window(cfg: &RulerConfig) -> Result<HWND, String> {
 
 // ------------------------------------------------------------------ thread main
 
+#[cfg(windows)]
 fn run(
     cfg: RulerConfig,
     shared: Arc<Mutex<RulerConfig>>,
@@ -1160,6 +1236,7 @@ fn run(
     SHARED.with(|s| *s.borrow_mut() = None);
 }
 
+#[cfg(windows)]
 fn free_fonts() {
     let s = st();
     // SAFETY: fonts were created by `make_font` and the window using them is gone.
@@ -1177,11 +1254,336 @@ fn free_fonts() {
     });
 }
 
+// ------------------------------------------------------------------ frozen-screen version
+
+/// Ruler on a frozen picture of the screen (systems without Win32 overlay windows): the ruler is
+/// drawn over the picture, moved by its body and resized by its end grips.
+#[cfg(not(windows))]
+pub mod snap {
+    use super::*;
+    use crate::settings::Settings;
+    use crate::snap_tools::{Backdrop, Tool};
+    use crate::ui::Ui;
+    use macroquad::prelude::*;
+
+    fn color(c: [u8; 3], a: f32) -> Color {
+        Color::new(
+            c[0] as f32 / 255.0,
+            c[1] as f32 / 255.0,
+            c[2] as f32 / 255.0,
+            a,
+        )
+    }
+
+    pub struct Ruler {
+        cfg: RulerConfig,
+        rect: Rect4,
+        dpi: u32,
+        pressed: Option<Hit>,
+        /// Grabbed part, the pointer and the ruler rectangle at the moment of the grab.
+        drag: Option<(Hit, (i32, i32), Rect4)>,
+        flash: Option<(Instant, bool)>,
+        reps: [Repeater; 4],
+        t0: Instant,
+        esc_armed: bool,
+    }
+
+    impl Ruler {
+        pub fn new(mut cfg: RulerConfig, bd: &Backdrop) -> Ruler {
+            cfg.sanitize();
+            // the window may still be shrunk from the toolbar here: use the picture size
+            let (sw, sh) = (bd.shot.w as i32, bd.shot.h as i32);
+            let len = cfg
+                .length
+                .min(if cfg.vertical { sh } else { sw })
+                .max(MIN_LEN);
+            let (w, h) = if cfg.vertical {
+                (THICK, len)
+            } else {
+                (len, THICK)
+            };
+            Ruler {
+                cfg,
+                rect: ((sw - w) / 2, (sh - h) / 2, w, h),
+                dpi: (96.0 * crate::win::dpi_scale()).round().max(1.0) as u32,
+                pressed: None,
+                drag: None,
+                flash: None,
+                reps: [Repeater::default(); 4],
+                t0: Instant::now(),
+                esc_armed: false,
+            }
+        }
+
+        fn sync_length(&mut self) {
+            let long = if self.cfg.vertical {
+                self.rect.3
+            } else {
+                self.rect.2
+            };
+            self.cfg.length = long.clamp(MIN_LEN, MAX_LEN);
+        }
+
+        /// Returns false when the ruler asked to close.
+        fn perform(&mut self, hit: Hit, bounds: Rect4) -> bool {
+            match hit {
+                Hit::Close => return false,
+                Hit::CopySize => {
+                    let ok = crate::win::clipboard_set_text(&size_text(
+                        self.rect.2,
+                        self.rect.3,
+                        self.cfg.unit,
+                        self.dpi,
+                    ))
+                    .is_ok();
+                    self.flash = Some((Instant::now() + Duration::from_millis(900), ok));
+                }
+                Hit::Unit => self.cfg.unit = (self.cfg.unit + 1) % 3,
+                Hit::Color => self.cfg.color = (self.cfg.color + 1) % 4,
+                Hit::Translucent => self.cfg.translucent = !self.cfg.translucent,
+                Hit::Orientation => {
+                    self.cfg.vertical = !self.cfg.vertical;
+                    self.rect = toggle_orientation_in(self.rect, bounds);
+                    self.sync_length();
+                }
+                _ => {}
+            }
+            true
+        }
+
+        /// Move the grabbed part with the pointer.
+        fn drag_to(&mut self, mouse: (i32, i32), bounds: Rect4) {
+            let Some((hit, from, r0)) = self.drag else {
+                return;
+            };
+            let (dx, dy) = (mouse.0 - from.0, mouse.1 - from.1);
+            self.rect = drag_rect(hit, r0, dx, dy, self.cfg.vertical, bounds);
+            self.sync_length();
+        }
+
+        fn draw(&self, ui: &Ui, hover: Option<Hit>) {
+            let (x0, y0, w, h) = self.rect;
+            let (ox, oy) = (x0 as f32, y0 as f32);
+            let pal = palette(self.cfg.color);
+            let a = if self.cfg.translucent {
+                170.0 / 255.0
+            } else {
+                1.0
+            };
+            let vertical = self.cfg.vertical;
+            let (len, thick) = if vertical { (h, w) } else { (w, h) };
+            let ink = color(pal.ink, 1.0);
+            ui.rect(ox, oy, w as f32, h as f32, color(pal.bg, a));
+
+            // Ticks and numbers on both long edges.
+            for t in tick_marks(len, self.cfg.unit, self.dpi) {
+                let p = t.pos as f32;
+                let l = t.len as f32;
+                if vertical {
+                    ui.rect(ox + 1.0, oy + p, l, 1.0, ink);
+                    ui.rect(ox + w as f32 - 1.0 - l, oy + p, l, 1.0, ink);
+                } else {
+                    ui.rect(ox + p, oy + 1.0, 1.0, l, ink);
+                    ui.rect(ox + p, oy + h as f32 - 1.0 - l, 1.0, l, ink);
+                }
+                if let Some(label) = &t.label {
+                    let tw = ui.text_width(label, 11.0);
+                    if vertical {
+                        let cy = oy + p.max(6.0);
+                        ui.text(label, ox + 1.0 + 14.0 + 3.0, cy, 11.0, ink);
+                        ui.text(label, ox + w as f32 - 1.0 - 14.0 - 3.0 - tw, cy, 11.0, ink);
+                    } else {
+                        let x = ox + if t.pos == 0 { 3.0 } else { p - tw / 2.0 };
+                        ui.text(label, x, oy + 1.0 + 14.0 + 2.0 + 5.0, 11.0, ink);
+                        ui.text(label, x, oy + h as f32 - 1.0 - 14.0 - 2.0 - 5.0, 11.0, ink);
+                    }
+                }
+            }
+
+            // Toolbar row / column.
+            let lay = layout(len);
+            let c0 = ((thick - BTN) / 2) as f32;
+            let cell = |start: i32, extent: i32| {
+                if vertical {
+                    (ox + c0, oy + start as f32, BTN as f32, extent as f32)
+                } else {
+                    (ox + start as f32, oy + c0, extent as f32, BTN as f32)
+                }
+            };
+            for (b, start) in &lay.buttons {
+                self.draw_button(ui, cell(*start, BTN), *b, hover == Some(*b), &pal);
+            }
+            if let Some((ls, extent)) = lay.label {
+                let text = match self.flash.filter(|(t, _)| *t > Instant::now()) {
+                    Some((_, true)) => "Copiado".to_string(),
+                    Some((_, false)) => "Erro".to_string(),
+                    None => format_size(vertical, self.cfg.length, self.cfg.unit, self.dpi),
+                };
+                let r = cell(ls, extent);
+                if vertical {
+                    // Runs bottom to top, centred on the cell.
+                    let tw = ui.text_width(&text, 13.0);
+                    draw_text_ex(
+                        &text,
+                        r.0 + r.2 / 2.0 + 5.0,
+                        r.1 + r.3 / 2.0 + tw / 2.0,
+                        TextParams {
+                            font: ui.font.as_ref(),
+                            font_size: 13,
+                            color: ink,
+                            rotation: -std::f32::consts::FRAC_PI_2,
+                            ..Default::default()
+                        },
+                    );
+                } else {
+                    ui.text_c(&text, r.0 + r.2 / 2.0, r.1 + r.3 / 2.0, 13.0, ink);
+                }
+            }
+            ui.frame(ox, oy, w as f32, h as f32, 0.5, color(pal.border, 1.0));
+        }
+
+        fn draw_button(
+            &self,
+            ui: &Ui,
+            r: (f32, f32, f32, f32),
+            kind: Hit,
+            hovered: bool,
+            pal: &Palette,
+        ) {
+            let ink = color(pal.ink, 1.0);
+            let line = color(mix(pal.bg, pal.ink, 0.45), 1.0);
+            ui.rect(
+                r.0,
+                r.1,
+                r.2,
+                r.3,
+                color(mix(pal.bg, pal.ink, if hovered { 0.22 } else { 0.07 }), 1.0),
+            );
+            ui.frame(r.0, r.1, r.2, r.3, 0.5, line);
+            let (cx, cy) = (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0);
+            match kind {
+                Hit::Orientation => {
+                    ui.frame(cx - 7.0, cy - 3.0, 14.0, 7.0, 0.5, ink);
+                    ui.frame(cx - 3.0, cy - 7.0, 7.0, 14.0, 0.5, ink);
+                }
+                Hit::Unit => ui.text_c(unit_suffix(self.cfg.unit), cx, cy, 11.0, ink),
+                Hit::Color => {
+                    for i in 0..4 {
+                        let (gx, gy) = (
+                            cx - 7.0 + (i % 2) as f32 * 8.0,
+                            cy - 7.0 + (i / 2) as f32 * 8.0,
+                        );
+                        ui.rect(gx, gy, 6.0, 6.0, color(palette(i as u8).bg, 1.0));
+                        ui.frame(
+                            gx,
+                            gy,
+                            6.0,
+                            6.0,
+                            0.5,
+                            if i as u8 == self.cfg.color { ink } else { line },
+                        );
+                    }
+                }
+                Hit::Translucent => {
+                    ui.frame(cx - 6.0, cy - 6.0, 12.0, 12.0, 0.5, ink);
+                    if self.cfg.translucent {
+                        ui.rect(cx - 6.0, cy - 6.0, 6.0, 12.0, ink);
+                    } else {
+                        ui.line(cx - 6.0, cy + 5.0, cx + 6.0, cy - 7.0, 1.0, ink);
+                    }
+                }
+                Hit::CopySize => {
+                    ui.frame(cx - 6.0, cy - 6.0, 8.0, 8.0, 0.5, ink);
+                    ui.frame(cx - 2.0, cy - 2.0, 8.0, 8.0, 0.5, ink);
+                }
+                Hit::Close => {
+                    ui.line(cx - 5.0, cy - 5.0, cx + 6.0, cy + 6.0, 1.5, ink);
+                    ui.line(cx - 5.0, cy + 5.0, cx + 6.0, cy - 6.0, 1.5, ink);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    impl Tool for Ruler {
+        fn frame(&mut self, ui: &mut Ui, bd: &Backdrop) -> bool {
+            // Esc closes, but only after it has been seen released once.
+            if is_key_down(KeyCode::Escape) {
+                if self.esc_armed {
+                    return false;
+                }
+            } else {
+                self.esc_armed = true;
+            }
+            let bounds = (0, 0, screen_width() as i32, screen_height() as i32);
+            let mouse = (ui.mouse.x as i32, ui.mouse.y as i32);
+            let (x, y, w, h) = self.rect;
+            let inside = mouse.0 >= x && mouse.0 < x + w && mouse.1 >= y && mouse.1 < y + h;
+            let vertical = self.cfg.vertical;
+            let hit = inside.then(|| hit_test(mouse.0 - x, mouse.1 - y, w, h, vertical));
+
+            if ui.pressed {
+                match hit {
+                    Some(g @ (Hit::GripStart | Hit::GripEnd | Hit::Body)) => {
+                        self.drag = Some((g, mouse, self.rect));
+                    }
+                    other => self.pressed = other,
+                }
+            }
+            if ui.down {
+                self.drag_to(mouse, bounds);
+            }
+            if ui.released {
+                self.drag = None;
+                let pressed = self.pressed.take();
+                if pressed.is_some() && pressed == hit && !self.perform(pressed.unwrap(), bounds) {
+                    return false;
+                }
+            }
+
+            // Keyboard nudging while the pointer is over the ruler.
+            let now = self.t0.elapsed().as_millis() as u64;
+            let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+            let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+            let step = if shift { 10 } else { 1 };
+            let arrows = [KeyCode::Left, KeyCode::Right, KeyCode::Up, KeyCode::Down];
+            for (i, key) in arrows.iter().enumerate() {
+                if !self.reps[i].step(inside && is_key_down(*key), now) {
+                    continue;
+                }
+                let (dx, dy) = [(-step, 0), (step, 0), (0, -step), (0, step)][i];
+                self.rect = if ctrl {
+                    resize_long(
+                        self.rect,
+                        vertical,
+                        if i % 2 == 0 { -step } else { step },
+                        bounds,
+                    )
+                } else {
+                    nudge(self.rect, dx, dy, bounds)
+                };
+                self.sync_length();
+                break;
+            }
+
+            bd.draw_full(WHITE);
+            let hover = hit.filter(|h| !matches!(h, Hit::Body | Hit::GripStart | Hit::GripEnd));
+            self.draw(ui, hover);
+            true
+        }
+
+        fn save(&self, settings: &mut Settings) {
+            settings.ruler = self.cfg;
+        }
+    }
+}
+
 // ------------------------------------------------------------------ tests
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
 
     const VS: Rect4 = (0, 0, 1920, 1080);
@@ -1417,6 +1819,7 @@ mod tests {
             .all(|(_, s)| *s >= GRIP && s + BTN <= 120 - GRIP));
     }
 
+    #[cfg(windows)]
     #[test]
     fn colour_math() {
         assert_eq!(mix([0, 0, 0], [255, 255, 255], 0.0), [0, 0, 0]);
@@ -1441,16 +1844,19 @@ mod tests {
         assert!(r.step(true, 410)); // new press fires at once
     }
 
+    #[cfg(windows)]
     fn find(class: &str) -> HWND {
         let c = wide(class);
         // SAFETY: NUL-terminated class name.
         unsafe { FindWindowW(c.as_ptr(), std::ptr::null()) }
     }
 
+    #[cfg(windows)]
     fn rect_of(hwnd: HWND) -> Rect4 {
         window_rect(hwnd)
     }
 
+    #[cfg(windows)]
     #[test]
     fn window_lifecycle() {
         let (sw, sh) = win::primary_screen();
@@ -1495,5 +1901,44 @@ mod tests {
         assert_eq!(h.config(), cfg);
         drop(h);
         assert!(find(CLASS).is_null());
+    }
+    #[test]
+    fn dragging_grips_keeps_the_far_end_and_the_limits() {
+        let b = (0, 0, 1000, 800);
+        let r = (300, 100, 400, THICK);
+        // left grip: far end (700) stays, length never below the minimum
+        assert_eq!(
+            drag_rect(Hit::GripStart, r, 50, 0, false, b),
+            (350, 100, 350, THICK)
+        );
+        assert_eq!(
+            drag_rect(Hit::GripStart, r, 900, 0, false, b),
+            (700 - MIN_LEN, 100, MIN_LEN, THICK)
+        );
+        // left grip cannot leave the screen, the end stays
+        assert_eq!(
+            drag_rect(Hit::GripStart, r, -900, 0, false, b),
+            (0, 100, 700, THICK)
+        );
+        // right grip stops at the screen edge
+        assert_eq!(
+            drag_rect(Hit::GripEnd, r, 900, 0, false, b),
+            (300, 100, 700, THICK)
+        );
+        // vertical ruler uses the y axis
+        let v = (10, 200, THICK, 300);
+        assert_eq!(
+            drag_rect(Hit::GripEnd, v, 0, 900, true, b),
+            (10, 200, THICK, 600)
+        );
+        assert_eq!(
+            drag_rect(Hit::GripStart, v, 0, -50, true, b),
+            (10, 150, THICK, 350)
+        );
+        // the body moves without leaving the screen
+        assert_eq!(
+            drag_rect(Hit::Body, r, 900, -900, false, b),
+            (600, 0, 400, THICK)
+        );
     }
 }

@@ -79,8 +79,19 @@ Diferenças da referência descobertas e corrigidas nesta sessão: atalhos padr�
 
 Ainda não equivalente: gravador gera AVI MJPEG (+ áudio PCM), não WMV, e não tem o editor de vídeo; escaneamento de imagens (WIA) ausente; auto-ocultar da barra e botões ampliados ausentes; abas Editor e Diversas da janela Configurações ausentes (a lupa/mira/régua/conta-gotas usam padrões da referência mas ainda sem tela de configuração); comparação pixel-a-pixel automática de todos os modos (`capture_modes.sh`) não concluída.
 
-### Caminho para Linux
-Todo código dependente de Windows está em `win.rs` e nos módulos `scroll.rs`, `recorder.rs`, `ruler.rs`, `crosshair.rs`, `magnifier.rs`, `picker.rs`, `tools.rs`, além de `output.rs`. Portáveis sem mudança: `img.rs`, `fx.rs`, `avi.rs`, `settings.rs`, `editor*.rs`, `workspace.rs`, `selection.rs`, `edit_ops.rs`, `ui.rs` (macroquad). Para Linux: reimplementar a fronteira de `win.rs` (captura de tela, lista de janelas, rolagem sintética, atalhos globais, área de transferência) e deixar as ferramentas de tela como opcionais.
+### Linux (X11/XWayland)
+`win_linux.rs` implementa a fronteira de `win.rs`. Estado verificado em niri com XWayland (`xwayland-satellite`): barra renderizada e flutuante com o tamanho certo, sobreposição em tela cheia e retorno, captura de tela inteira (≈0,4 s) e recorte, área de transferência de texto, fontes por fontconfig, testes unitários e autoteste.
+
+| Recurso no Linux | Status |
+|---|---|
+| Captura de tela inteira/região/livre, destinos editor, área de transferência, arquivo, impressora (CUPS) | Implementado; área de transferência de imagem, impressão e captura X11 direta ainda sem teste manual |
+| Captura de janela/objeto | Só janelas X11 com EWMH (`_NET_CLIENT_LIST_STACKING`); sem controles filhos; no Wayland puro a lista é vazia |
+| Atalhos globais | XGrabKey; no Wayland só com janela X11 em foco (portal GlobalShortcuts não implementado) |
+| Gravador, captura rolável | Só sessão X11 (sem teste em X11 real); no Wayland recusam com mensagem (exigiria PipeWire/portal) |
+| Lupa, conta-gotas, mira, régua | Sobre imagem congelada da tela, em tela cheia (funciona em X11, Wayland e qualquer gerenciador); não são sobreposições vivas e transparentes a cliques como no Windows; estilos, atalhos da mira, grips e botões da régua, diálogo do conta-gotas e opções da lupa implementados; sem tela de configuração |
+| Bandeja | StatusNotifierItem (`ksni`) com menu nativo do host; verificado com o host do noctalia (Activate, menu, Configurações, Sair por D-Bus); sem host o ícone não existe e “fechar para a bandeja” minimiza |
+| Posição de janelas | Compositores que posicionam janelas (niri, sway) ignoram a posição pedida |
+| DPI/escala, múltiplos monitores | Não verificado |
 
 ### Ferramentas de tela e gravador: segunda rodada (2026-12-01)
 Diferenças com verificação executada, e as que ficaram sem verificação visual, estão em `PENDENCIAS_PARIDADE.md`.

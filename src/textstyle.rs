@@ -121,28 +121,47 @@ const FAMILIES: &[(&str, [&str; 4])] = &[
     ),
 ];
 
+#[cfg(windows)]
 const FONT_DIR: &str = r"C:\Windows\Fonts";
 
 thread_local! {
     static FACES: RefCell<HashMap<(usize, usize), Option<Font>>> = RefCell::new(HashMap::new());
-    static INSTALLED: RefCell<Option<Vec<usize>>> = const { RefCell::new(None) };
+    static FILES: RefCell<HashMap<usize, [Option<std::path::PathBuf>; 4]>> = RefCell::new(HashMap::new());
+}
+
+/// Font files of a family: regular, bold, italic, bold italic (`None` when not installed).
+#[cfg(windows)]
+fn compute_files(family: usize) -> [Option<std::path::PathBuf>; 4] {
+    let names = FAMILIES.get(family).map(|f| f.1).unwrap_or(FAMILIES[0].1);
+    names.map(|n| {
+        let p = std::path::Path::new(FONT_DIR).join(n);
+        p.is_file().then_some(p)
+    })
+}
+
+/// Same lookup through fontconfig; only the family itself (or a metric-compatible free font
+/// for Arial, Times New Roman and Courier New) counts as installed.
+#[cfg(not(windows))]
+fn compute_files(family: usize) -> [Option<std::path::PathBuf>; 4] {
+    let name = FAMILIES.get(family).map(|f| f.0).unwrap_or(FAMILIES[0].0);
+    ["Regular", "Bold", "Italic", "Bold Italic"]
+        .map(|style| crate::win::system_font_path(name, style))
+}
+
+fn files(family: usize) -> [Option<std::path::PathBuf>; 4] {
+    FILES.with(|c| {
+        c.borrow_mut()
+            .entry(family)
+            .or_insert_with(|| compute_files(family))
+            .clone()
+    })
 }
 
 /// Indexes into [`FAMILIES`] of the families whose regular face is installed.
 pub fn installed() -> Vec<usize> {
-    INSTALLED.with(|c| {
-        c.borrow_mut()
-            .get_or_insert_with(|| {
-                (0..FAMILIES.len())
-                    .filter(|&i| {
-                        std::path::Path::new(FONT_DIR)
-                            .join(FAMILIES[i].1[0])
-                            .is_file()
-                    })
-                    .collect()
-            })
-            .clone()
-    })
+    (0..FAMILIES.len())
+        .filter(|&i| files(i)[0].is_some())
+        .collect()
 }
 
 pub fn family_name(i: usize) -> &'static str {
@@ -154,8 +173,7 @@ fn face(family: usize, which: usize) -> Option<Font> {
         c.borrow_mut()
             .entry((family, which))
             .or_insert_with(|| {
-                let file = FAMILIES.get(family)?.1[which];
-                let bytes = std::fs::read(std::path::Path::new(FONT_DIR).join(file)).ok()?;
+                let bytes = std::fs::read(files(family)[which].as_ref()?).ok()?;
                 load_ttf_font_from_bytes(&bytes).ok()
             })
             .clone()
@@ -165,10 +183,7 @@ fn face(family: usize, which: usize) -> Option<Font> {
 /// The face for a style and whether bold has to be faked. Falls back to `fallback` when the family
 /// is not installed.
 fn resolve(st: &TextStyle, fallback: Option<&Font>) -> (Option<Font>, bool) {
-    let files = FAMILIES
-        .get(st.family)
-        .map(|f| f.1)
-        .unwrap_or(FAMILIES[0].1);
+    let files = files(st.family);
     let want = st.bold as usize | (st.italic as usize) << 1;
     // closest face first: exact, then keep bold, then keep italic, then regular
     let order: &[usize] = match want {

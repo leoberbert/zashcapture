@@ -1,6 +1,32 @@
-# ZashCapture
+<h1 align="center">📸 ZashCapture</h1>
 
-ZashCapture é um utilitário compacto de captura de tela para Windows, reconstruído de forma independente a partir de evidências funcionais do FastStone Capture 8.2. Nenhum arquivo visual, marca ou código do aplicativo de referência foi incorporado.
+<p align="center">
+  <strong>Captura, anotação e gravação de tela para Windows e Linux (X11 e Wayland).</strong><br>
+  Barra compacta, editor com anotações, lupa, conta-gotas, mira e régua, tudo em Rust com Macroquad.
+</p>
+
+<p align="center">
+  <a href="https://github.com/leoberbert/zashcapture/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/leoberbert/zashcapture/ci.yml?style=for-the-badge&logo=githubactions&logoColor=white&label=CI" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-MIT-green?style=for-the-badge" alt="Licença MIT"></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-Macroquad-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust">
+  <img src="https://img.shields.io/badge/Linux-X11%20%7C%20Wayland-FCC624?style=flat-square&logo=linux&logoColor=black" alt="Linux">
+  <img src="https://img.shields.io/badge/Windows-10%2B-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows">
+</p>
+
+<p align="center">
+  <a href="#compilar-e-executar">🔨 Compilar</a> •
+  <a href="#pendências">🧭 Pendências</a> •
+  <a href="FEATURE_PARITY.md">📋 Paridade</a> •
+  <a href="ROADMAP.md">🗺️ Roadmap</a> •
+  <a href="CHANGELOG.md">📝 Changelog</a>
+</p>
+
+---
+
+ZashCapture é um utilitário compacto de captura de tela para Windows e Linux (X11/XWayland), reconstruído de forma independente a partir de evidências funcionais do FastStone Capture 8.2. Nenhum arquivo visual, marca ou código do aplicativo de referência foi incorporado.
 
 ## Estado desta entrega
 
@@ -12,7 +38,24 @@ Captura rolável compõe a página inteira (clique no controle a rolar; Esc ou E
 
 1. Instale o Rust estável.
 2. Execute `cargo build --release` nesta pasta.
-3. Abra `target/release/zashcapture.exe`.
+3. Abra `target/release/zashcapture.exe` (Windows) ou `target/release/zashcapture` (Linux).
+
+### Linux
+
+Requer bibliotecas de execução de X11 e OpenGL (`libx11`, `libxi`, `libxcursor`, `libgl`/`libegl`); o app usa o backend X11 do Macroquad, portanto em sessões Wayland precisa de XWayland. Ferramentas externas opcionais:
+
+- Área de transferência: `wl-clipboard` (Wayland) ou `xclip` (X11).
+- Captura no Wayland (sem X11 não há captura silenciosa): serviço `org.gnome.Shell.Screenshot` (GNOME, niri), `grim` (wlroots), `spectacle` (KDE) ou `gnome-screenshot`. Em X11 a captura é direta.
+- Impressão: CUPS (`lpstat`, `lp`). Áudio do gravador: `parecord` (PulseAudio/PipeWire). Abrir pastas: `xdg-open`. Som da captura: `canberra-gtk-play` ou `paplay`.
+- Fontes do painel de texto: via `fc-match`; famílias do Windows ausentes ficam indisponíveis (Arial, Times New Roman e Courier New usam as fontes Liberation equivalentes).
+- Ícone e atalho de menu: `packaging/zashcapture.desktop` e `packaging/icons/` (SVG e PNG de 16 a 512 px, em `hicolor`). Instalação manual: copie o `.desktop` para `~/.local/share/applications/` e a pasta `hicolor` para `~/.local/share/icons/`.
+- Configurações em `$XDG_CONFIG_HOME/zashcapture/settings.json`.
+
+Lupa, conta-gotas, mira e régua funcionam em qualquer sessão (X11 ou Wayland, qualquer gerenciador de janelas): ao iniciar, congelam uma imagem da tela, abrem em tela cheia na janela principal e medem sobre essa imagem; `Esc` fecha. Não atuam sobre a área de trabalho ao vivo como no Windows.
+
+O ícone de bandeja usa o protocolo StatusNotifierItem (KDE, barras como waybar e noctalia, GNOME com a extensão AppIndicator); o menu é desenhado pela própria barra do sistema. Sem um host desse protocolo não há ícone e “fechar para a bandeja” apenas minimiza.
+
+Outras limitações no Linux (ver `FEATURE_PARITY.md`): gravador de tela e captura rolável exigem sessão X11; atalhos globais no Wayland só funcionam com uma janela X11 em foco; a lista de janelas depende de um gerenciador X11 com EWMH.
 
 Para validar sem interação, use `--self-test resultado.json`. Para gerar uma imagem automatizada da barra, use `--screenshot imagem.png`; para inspecionar visualmente as preferências, `--screenshot-settings imagem.png`.
 
@@ -25,3 +68,22 @@ Para validar sem interação, use `--self-test resultado.json`. Para gerar uma i
 - No campo **Modelo** das configurações, use `$Y-$M-$D_$H$N$S` para data e hora locais ou `ScreenShot#####` para sequência `ScreenShot00001`, `ScreenShot00002` etc. Clique **Aplicar**; campo vazio conserva o esquema antigo de nomes. Não use separadores de diretório no modelo.
 - No editor, passe o mouse sobre os botões para ver os atalhos.
 
+
+## Pendências
+
+Resumo do que ainda falta (detalhes em `FEATURE_PARITY.md`, `PENDENCIAS_PARIDADE.md` e `ROADMAP.md`):
+
+**Linux**
+- Lupa, conta-gotas, mira e régua só existem sobre imagem congelada; falta o modo ao vivo (janelas transparentes a cliques) para X11 real.
+- Gravador de tela e captura rolável só em sessão X11; no Wayland faltam PipeWire e o portal de screencast.
+- Atalhos globais no Wayland (portal GlobalShortcuts) e lista de janelas fora de X11/niri/Hyprland/sway.
+- Janela ativa em GNOME e KDE (sem IPC implementado); no niri a captura também vai para a área de transferência.
+- HiDPI, vários monitores e X11 puro sem teste; Hyprland e sway sem teste.
+- Texto da interface pode ficar preto após muitos tamanhos de fonte (atlas de glifos do Macroquad); causa no uso normal ainda não identificada.
+- Distribuição: AppImage/`.deb`/AUR e workflow de release.
+
+**Windows**
+- As mudanças desta rodada (camada Linux, `cfg`) não foram recompiladas no Windows.
+
+**Paridade com a referência**
+- Janelas de configuração das ferramentas de tela, editor de vídeo, escaneamento (WIA), auto-ocultar da barra, testes em 150%/200% de DPI e com vários monitores.

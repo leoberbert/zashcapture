@@ -6,6 +6,9 @@
 //! saturation/brightness square, a hue strip, Original/New swatches, RGB read-outs and copy
 //! buttons. All controls are GDI-drawn in the app's dark or light palette.
 
+// Win32 overlays: on other systems only the portable model/config helpers are used.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
+
 use crate::img::Shot;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -14,16 +17,24 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, Once};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::*;
+#[cfg(windows)]
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+#[cfg(windows)]
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(windows)]
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+#[cfg(windows)]
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
+#[cfg(windows)]
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_ESCAPE,
     VK_LBUTTON, VK_SHIFT,
 };
+#[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 type Rect = (i32, i32, i32, i32); // x, y, w, h
@@ -487,6 +498,7 @@ fn set_last(last: &Last, c: [u8; 3]) {
     *last.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
 }
 
+#[cfg(windows)]
 pub fn start(mut cfg: PickerConfig) -> Result<PickerHandle, String> {
     cfg.sanitize();
     let stop = Arc::new(AtomicBool::new(false));
@@ -519,6 +531,7 @@ pub fn start(mut cfg: PickerConfig) -> Result<PickerHandle, String> {
     }
 }
 
+#[cfg(windows)]
 fn worker(
     cfg: &PickerConfig,
     stop: &AtomicBool,
@@ -571,14 +584,17 @@ fn worker(
 
 // ------------------------------------------------------------------ shared GDI helpers
 
+#[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+#[cfg(windows)]
 fn cr(c: [u8; 3]) -> u32 {
     c[0] as u32 | ((c[1] as u32) << 8) | ((c[2] as u32) << 16)
 }
 
+#[cfg(windows)]
 fn rect_of(r: Rect) -> RECT {
     RECT {
         left: r.0,
@@ -588,22 +604,26 @@ fn rect_of(r: Rect) -> RECT {
     }
 }
 
+#[cfg(windows)]
 fn intersects(a: Rect, b: Rect) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
 }
 
+#[cfg(windows)]
 fn union_rect(a: Rect, b: Rect) -> Rect {
     let (x0, y0) = (a.0.min(b.0), a.1.min(b.1));
     let (x1, y1) = ((a.0 + a.2).max(b.0 + b.2), (a.1 + a.3).max(b.1 + b.3));
     (x0, y0, x1 - x0, y1 - y0)
 }
 
+#[cfg(windows)]
 fn clip_rect(a: Rect, to: Rect) -> Rect {
     let (x0, y0) = (a.0.max(to.0), a.1.max(to.1));
     let (x1, y1) = ((a.0 + a.2).min(to.0 + to.2), (a.1 + a.3).min(to.1 + to.3));
     (x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
 }
 
+#[cfg(windows)]
 fn mouse_xy(lp: LPARAM) -> (i32, i32) {
     (
         (lp & 0xFFFF) as i16 as i32,
@@ -611,6 +631,7 @@ fn mouse_xy(lp: LPARAM) -> (i32, i32) {
     )
 }
 
+#[cfg(windows)]
 /// SAFETY: `dc` must be a valid device context.
 unsafe fn fill(dc: HDC, r: Rect, c: [u8; 3]) {
     SelectObject(dc, GetStockObject(DC_BRUSH));
@@ -618,6 +639,7 @@ unsafe fn fill(dc: HDC, r: Rect, c: [u8; 3]) {
     PatBlt(dc, r.0, r.1, r.2, r.3, PATCOPY);
 }
 
+#[cfg(windows)]
 /// Draws a `t`-pixel frame inside `r`.
 unsafe fn frame(dc: HDC, r: Rect, t: i32, c: [u8; 3]) {
     fill(dc, (r.0, r.1, r.2, t), c);
@@ -626,6 +648,7 @@ unsafe fn frame(dc: HDC, r: Rect, t: i32, c: [u8; 3]) {
     fill(dc, (r.0 + r.2 - t, r.1 + t, t, r.3 - 2 * t), c);
 }
 
+#[cfg(windows)]
 unsafe fn text(dc: HDC, font: HFONT, s: &str, r: Rect, color: [u8; 3], flags: u32) {
     let w = wide(s);
     let mut rc = rect_of(r);
@@ -641,11 +664,13 @@ unsafe fn text(dc: HDC, font: HFONT, s: &str, r: Rect, color: [u8; 3], flags: u3
     );
 }
 
+#[cfg(windows)]
 unsafe fn make_font(px: i32, face: &str, weight: i32) -> HFONT {
     let f = wide(face);
     CreateFontW(px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, f.as_ptr())
 }
 
+#[cfg(windows)]
 unsafe fn bitmap_info(w: i32, h: i32) -> BITMAPINFO {
     let mut b: BITMAPINFO = std::mem::zeroed();
     b.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -657,6 +682,7 @@ unsafe fn bitmap_info(w: i32, h: i32) -> BITMAPINFO {
     b
 }
 
+#[cfg(windows)]
 unsafe fn register_class(
     once: &Once,
     name: &str,
@@ -677,6 +703,7 @@ unsafe fn register_class(
     (wname, inst)
 }
 
+#[cfg(windows)]
 fn pump_all() {
     // SAFETY: plain message pump for windows owned by this thread.
     unsafe {
@@ -688,6 +715,7 @@ fn pump_all() {
     }
 }
 
+#[cfg(windows)]
 fn wait_input(ms: u32) {
     // SAFETY: waits for window messages or the timeout.
     unsafe {
@@ -697,20 +725,29 @@ fn wait_input(ms: u32) {
 
 // ------------------------------------------------------------------ phase 1: pick surface
 
+#[cfg(windows)]
 const CELL: i32 = 12;
+#[cfg(windows)]
 const GRID_N: usize = 9;
+#[cfg(windows)]
 const GRID_PX: i32 = CELL * GRID_N as i32;
+#[cfg(windows)]
 const LOUPE_PAD: i32 = 6;
+#[cfg(windows)]
 const LOUPE_TEXT_H: i32 = 22;
+#[cfg(windows)]
 const PANEL_W: i32 = 200;
+#[cfg(windows)]
 const PANEL_H: i32 = LOUPE_PAD + GRID_PX + LOUPE_PAD + LOUPE_TEXT_H + LOUPE_PAD;
 
+#[cfg(windows)]
 enum PickEnd {
     Color([u8; 3]),
     Cancelled,
     Stopped,
 }
 
+#[cfg(windows)]
 struct Surface {
     hwnd: Cell<HWND>,
     frozen: Shot,
@@ -723,6 +760,7 @@ struct Surface {
     result: Cell<Option<Option<[u8; 3]>>>,
 }
 
+#[cfg(windows)]
 impl Surface {
     fn loupe_rect(&self) -> Rect {
         let o = loupe_origin(
@@ -812,6 +850,7 @@ impl Surface {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Surface {
     fn drop(&mut self) {
         // SAFETY: everything was created on this thread by `run_pick` and is freed once.
@@ -828,6 +867,7 @@ impl Drop for Surface {
     }
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_NCCREATE {
         let cs = lp as *const CREATESTRUCTW;
@@ -882,8 +922,10 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     }
 }
 
+#[cfg(windows)]
 static SURFACE_CLASS: Once = Once::new();
 
+#[cfg(windows)]
 fn run_pick(
     stop: &AtomicBool,
     ready: &mut Option<mpsc::Sender<Result<(), String>>>,
@@ -996,12 +1038,14 @@ fn run_pick(
 
 // ------------------------------------------------------------------ phase 2: result dialog
 
+#[cfg(windows)]
 enum DlgEnd {
     Again,
     Close,
     Stopped,
 }
 
+#[cfg(windows)]
 #[derive(Clone, Copy)]
 struct Pal {
     bg: [u8; 3],
@@ -1014,6 +1058,7 @@ struct Pal {
     accent_text: [u8; 3],
 }
 
+#[cfg(windows)]
 impl Pal {
     /// The app's dark or light theme, so the dialog looks like the other windows.
     fn new(dark: bool) -> Pal {
@@ -1042,12 +1087,14 @@ impl Pal {
     }
 }
 
+#[cfg(windows)]
 /// Blend of `a` towards `b` by `t` (0..1).
 fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     let m = |i: usize| (a[i] as f32 * (1.0 - t) + b[i] as f32 * t).round() as u8;
     [m(0), m(1), m(2)]
 }
 
+#[cfg(windows)]
 struct Dlg {
     model: Model,
     layout: Layout,
@@ -1067,8 +1114,10 @@ struct Dlg {
     pal: Pal,
 }
 
+#[cfg(windows)]
 const COPIED_MS: u128 = 1200;
 
+#[cfg(windows)]
 impl Dlg {
     fn apply_drag(&mut self, x: i32, y: i32) {
         let y = y - self.layout.title_h;
@@ -1310,6 +1359,7 @@ impl Dlg {
     }
 }
 
+#[cfg(windows)]
 /// Reads CF_UNICODETEXT from the clipboard.
 fn clipboard_text() -> Option<String> {
     const CF_UNICODETEXT: u32 = 13;
@@ -1336,6 +1386,7 @@ fn clipboard_text() -> Option<String> {
     }
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn dlg_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_NCCREATE {
         let cs = lp as *const CREATESTRUCTW;
@@ -1516,8 +1567,10 @@ unsafe extern "system" fn dlg_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     }
 }
 
+#[cfg(windows)]
 static DLG_CLASS: Once = Once::new();
 
+#[cfg(windows)]
 fn run_dialog(
     model: Model,
     stop: &AtomicBool,
@@ -1618,11 +1671,422 @@ fn run_dialog(
     }
 }
 
+// ------------------------------------------------------------------ frozen-screen version
+
+/// Colour picker on a frozen picture of the screen (systems without Win32 overlay windows): the
+/// loupe phase and the result dialog both run inside the main window.
+#[cfg(not(windows))]
+pub mod snap {
+    use super::*;
+    use crate::settings::Settings;
+    use crate::snap_tools::{hint_bar, Backdrop, Tool};
+    use crate::ui::Ui;
+    use macroquad::prelude::*;
+
+    const CELL: f32 = 12.0;
+    const GRID_N: usize = 9;
+    const GRID_PX: f32 = CELL * GRID_N as f32;
+    const LOUPE_PAD: f32 = 6.0;
+    const LOUPE_TEXT_H: f32 = 22.0;
+    const PANEL_W: f32 = 200.0;
+    const PANEL_H: f32 = LOUPE_PAD + GRID_PX + LOUPE_PAD + LOUPE_TEXT_H + LOUPE_PAD;
+    const COPIED_MS: u128 = 1200;
+
+    fn col(c: [u8; 3]) -> Color {
+        Color::from_rgba(c[0], c[1], c[2], 255)
+    }
+
+    enum Phase {
+        Pick,
+        Dialog,
+    }
+
+    pub struct Picker {
+        cfg: PickerConfig,
+        phase: Phase,
+        model: Option<Model>,
+        last: Option<[u8; 3]>,
+        layout: Layout,
+        drag: Hit,
+        pressed: Hit,
+        copied: Option<(usize, Instant)>,
+        sv: Option<(Texture2D, f32)>,
+        hue: Option<Texture2D>,
+    }
+
+    impl Picker {
+        pub fn new(mut cfg: PickerConfig) -> Picker {
+            cfg.sanitize();
+            Picker {
+                cfg,
+                phase: Phase::Pick,
+                model: None,
+                last: None,
+                layout: layout(1.0),
+                drag: Hit::None,
+                pressed: Hit::None,
+                copied: None,
+                sv: None,
+                hue: None,
+            }
+        }
+
+        fn texture(buf: &[u32], w: i32, h: i32) -> Texture2D {
+            let mut rgba = Vec::with_capacity(buf.len() * 4);
+            for p in buf {
+                rgba.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]);
+            }
+            let t = Texture2D::from_rgba8(w as u16, h as u16, &rgba);
+            t.set_filter(FilterMode::Nearest);
+            t
+        }
+
+        /// Loupe phase. `Some(Some(c))` picked, `Some(None)` cancelled.
+        fn pick(&mut self, ui: &Ui, bd: &Backdrop) -> Option<Option<[u8; 3]>> {
+            if is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Right) {
+                return Some(None);
+            }
+            bd.draw_full(WHITE);
+            let c = bd.cursor(ui);
+            let grid = sample_grid(&bd.shot, c.0, c.1, GRID_N);
+            let centre = grid[GRID_N * GRID_N / 2];
+            let size = ui.size();
+            let (lx, ly) = loupe_origin(
+                (ui.mouse.x as i32, ui.mouse.y as i32),
+                (PANEL_W as i32, PANEL_H as i32),
+                (0, 0, size.x as i32, size.y as i32),
+            );
+            let (lx, ly) = (lx as f32, ly as f32);
+            ui.rect(lx, ly, PANEL_W, PANEL_H, Color::new(0.03, 0.05, 0.08, 0.95));
+            ui.frame(
+                lx,
+                ly,
+                PANEL_W,
+                PANEL_H,
+                0.5,
+                Color::new(1.0, 1.0, 1.0, 0.8),
+            );
+            let (gx, gy) = (lx + (PANEL_W - GRID_PX) / 2.0, ly + LOUPE_PAD);
+            for (i, px) in grid.iter().enumerate() {
+                let (cx, cy) = ((i % GRID_N) as f32, (i / GRID_N) as f32);
+                draw_rectangle(gx + cx * CELL, gy + cy * CELL, CELL, CELL, col(*px));
+            }
+            let mid = (GRID_N / 2) as f32;
+            draw_rectangle_lines(gx + mid * CELL, gy + mid * CELL, CELL, CELL, 2.0, BLACK);
+            draw_rectangle_lines(
+                gx + mid * CELL + 1.0,
+                gy + mid * CELL + 1.0,
+                CELL - 2.0,
+                CELL - 2.0,
+                1.0,
+                WHITE,
+            );
+            ui.text_c(
+                &loupe_text(centre),
+                lx + PANEL_W / 2.0,
+                gy + GRID_PX + LOUPE_PAD + LOUPE_TEXT_H / 2.0,
+                14.0,
+                WHITE,
+            );
+            hint_bar(
+                ui,
+                "Clique para escolher a cor • Esc ou botão direito cancela",
+            );
+            if ui.pressed {
+                return Some(Some(centre));
+            }
+            None
+        }
+
+        /// Result dialog. Returns false when the tool should end.
+        fn dialog(&mut self, ui: &mut Ui, bd: &Backdrop) -> bool {
+            let Some(mut m) = self.model else {
+                return false;
+            };
+            bd.draw_full(WHITE);
+            ui.rect(
+                0.0,
+                0.0,
+                screen_width(),
+                screen_height(),
+                Color::new(0.0, 0.0, 0.0, 0.55),
+            );
+            let t = ui.theme;
+            let l = self.layout.clone();
+            let (cw, ch) = (l.client.0 as f32, (l.client.1 + l.title_h) as f32);
+            let size = ui.size();
+            let (ox, oy) = (((size.x - cw) / 2.0).round(), ((size.y - ch) / 2.0).round());
+            let top = oy + l.title_h as f32;
+            let at = |r: (i32, i32, i32, i32)| {
+                (ox + r.0 as f32, top + r.1 as f32, r.2 as f32, r.3 as f32)
+            };
+            let (mx, my) = (ui.mouse.x - ox, ui.mouse.y - oy);
+            let hit = hit_window(&l, mx as i32, my as i32);
+            let mut keep = true;
+
+            // Input.
+            if is_key_pressed(KeyCode::Escape) {
+                keep = false;
+            }
+            if (is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl))
+                && is_key_pressed(KeyCode::V)
+            {
+                if let Some(c) = crate::win::clipboard_get_text().and_then(|t| parse_hex(&t)) {
+                    m.set_rgb(c);
+                }
+            }
+            if ui.pressed {
+                match hit {
+                    Hit::Sv | Hit::Hue => self.drag = hit,
+                    Hit::None | Hit::Row(_) => {}
+                    h => self.pressed = h,
+                }
+            }
+            if ui.down {
+                let (cx, cy) = (mx as i32, (my - l.title_h as f32) as i32);
+                match self.drag {
+                    Hit::Sv => {
+                        let (s, v) = sv_from_point(l.sv, cx, cy);
+                        m.set_sv(s, v);
+                    }
+                    Hit::Hue => m.set_hue(hue_from_point(l.hue, cy)),
+                    _ => {}
+                }
+            } else {
+                self.drag = Hit::None;
+            }
+            if ui.released {
+                if self.pressed != Hit::None && self.pressed == hit {
+                    match hit {
+                        Hit::Orig => {
+                            let o = m.orig;
+                            m.set_rgb(o);
+                        }
+                        Hit::CloseBox => keep = false,
+                        _ => {}
+                    }
+                }
+                self.pressed = Hit::None;
+            }
+            if let (Hit::Row(i), true) = (hit, ui.wheel != 0.0) {
+                let step = if is_key_down(KeyCode::LeftShift) {
+                    10
+                } else {
+                    1
+                };
+                m.adjust(i, if ui.wheel > 0.0 { step } else { -step });
+            }
+
+            // Frame and title strip.
+            ui.rect(ox - 1.0, oy - 1.0, cw + 2.0, ch + 2.0, t.border);
+            ui.rect(ox, oy, cw, ch, t.bg);
+            ui.rect(ox, oy, cw, l.title_h as f32, t.panel);
+            ui.rect(ox, oy + l.title_h as f32 - 1.0, cw, 1.0, t.border);
+            ui.line(
+                ox + 5.0,
+                oy + 17.0,
+                ox + 13.0,
+                oy + 5.0,
+                2.0,
+                Color::from_rgba(10, 177, 94, 255),
+            );
+            ui.line(
+                ox + 13.0,
+                oy + 5.0,
+                ox + 19.0,
+                oy + 17.0,
+                2.0,
+                Color::from_rgba(238, 45, 64, 255),
+            );
+            ui.text(
+                "Seletor de Cor da Tela",
+                ox + 24.0,
+                oy + l.title_h as f32 / 2.0,
+                12.0,
+                t.text,
+            );
+            let cb = (
+                ox + l.close_btn.0 as f32,
+                oy + l.close_btn.1 as f32,
+                l.close_btn.2 as f32,
+                l.close_btn.3 as f32,
+            );
+            if hit == Hit::CloseBox {
+                ui.rect(cb.0, cb.1, cb.2, cb.3, t.hover);
+            }
+            ui.text_c("×", cb.0 + cb.2 / 2.0, cb.1 + cb.3 / 2.0, 14.0, t.text);
+
+            // Saturation / value square.
+            if self
+                .sv
+                .as_ref()
+                .map_or(true, |(_, h)| (h - m.hsv.0).abs() > f32::EPSILON)
+            {
+                let mut buf = Vec::new();
+                fill_sv(&mut buf, l.sv.2, l.sv.3, m.hsv.0);
+                self.sv = Some((Self::texture(&buf, l.sv.2, l.sv.3), m.hsv.0));
+            }
+            let sv = at(l.sv);
+            ui.rect(sv.0 - 1.0, sv.1 - 1.0, sv.2 + 2.0, sv.3 + 2.0, t.border);
+            if let Some((tex, _)) = &self.sv {
+                draw_texture(tex, sv.0, sv.1, WHITE);
+            }
+            let (mkx, mky) = sv_marker(l.sv, m.hsv.1, m.hsv.2);
+            let (mkx, mky) = (ox + mkx as f32, top + mky as f32);
+            for (r, c) in [(7.0, BLACK), (6.0, WHITE), (5.0, BLACK)] {
+                draw_circle_lines(mkx, mky, r, 1.0, c);
+            }
+
+            // Hue strip.
+            if self.hue.is_none() {
+                let mut buf = Vec::new();
+                fill_hue(&mut buf, l.hue.2, l.hue.3);
+                self.hue = Some(Self::texture(&buf, l.hue.2, l.hue.3));
+            }
+            let hs = at(l.hue);
+            ui.rect(hs.0 - 1.0, hs.1 - 1.0, hs.2 + 2.0, hs.3 + 2.0, t.border);
+            if let Some(tex) = &self.hue {
+                draw_texture(tex, hs.0, hs.1, WHITE);
+            }
+            let hy = top + hue_marker(l.hue, m.hsv.0) as f32;
+            draw_rectangle_lines(hs.0 - 3.0, hy - 3.0, hs.2 + 6.0, 7.0, 2.0, BLACK);
+            draw_rectangle_lines(hs.0 - 2.0, hy - 2.0, hs.2 + 4.0, 5.0, 1.0, WHITE);
+
+            // Swatches.
+            let lab = at(l.orig_label);
+            ui.text("Original", lab.0, lab.1 + lab.3 / 2.0, 14.0, t.text);
+            let o = at(l.orig);
+            ui.rect(o.0, o.1, o.2, o.3, col(m.orig));
+            ui.frame(
+                o.0,
+                o.1,
+                o.2,
+                o.3,
+                0.5,
+                if hit == Hit::Orig { t.accent } else { t.border },
+            );
+            let lab = at(l.new_label);
+            ui.text("Nova", lab.0, lab.1 + lab.3 / 2.0, 14.0, t.text);
+            let n = at(l.new);
+            ui.rect(n.0, n.1, n.2, n.3, col(m.rgb));
+            ui.frame(n.0, n.1, n.2, n.3, 0.5, t.border);
+
+            // Numeric read-outs.
+            for (i, name) in ["Vermelho:", "Verde:", "Azul:"].iter().enumerate() {
+                let lb = at(l.row_labels[i]);
+                ui.text(name, lb.0, lb.1 + lb.3 / 2.0, 14.0, t.text);
+                let v = at(l.row_vals[i]);
+                ui.rect(v.0, v.1, v.2, v.3, t.panel);
+                ui.frame(
+                    v.0,
+                    v.1,
+                    v.2,
+                    v.3,
+                    0.5,
+                    if hit == Hit::Row(i) {
+                        t.accent
+                    } else {
+                        t.border
+                    },
+                );
+                ui.text_c(
+                    &m.rgb[i].to_string(),
+                    v.0 + v.2 / 2.0,
+                    v.1 + v.3 / 2.0,
+                    14.0,
+                    t.text,
+                );
+            }
+
+            // Text boxes with copy buttons.
+            let texts = m.texts();
+            for (i, name) in ["RGB:", "Dec:", "Hex:"].iter().enumerate() {
+                let lb = at(l.text_labels[i]);
+                ui.text(name, lb.0, lb.1 + lb.3 / 2.0, 14.0, t.text);
+                let b = at(l.text_boxes[i]);
+                ui.rect(b.0, b.1, b.2, b.3, t.panel);
+                ui.frame(b.0, b.1, b.2, b.3, 0.5, t.border);
+                ui.text(&texts[i], b.0 + 8.0, b.1 + b.3 / 2.0, 15.0, t.text);
+                let c = at(l.copy[i]);
+                let label = match self.copied {
+                    Some((j, at)) if j == i && at.elapsed().as_millis() < COPIED_MS => "Copiado!",
+                    _ => "Copiar",
+                };
+                if ui.button(c.0, c.1, c.2, c.3, label, false)
+                    && crate::win::clipboard_set_text(&texts[i]).is_ok()
+                {
+                    self.copied = Some((i, Instant::now()));
+                }
+            }
+            let a = at(l.again);
+            if ui.button(a.0, a.1, a.2, a.3, "Selecionar outra cor", true) {
+                self.phase = Phase::Pick;
+            }
+            let c = at(l.close);
+            if ui.button(c.0, c.1, c.2, c.3, "Fechar", false) {
+                keep = false;
+            }
+            self.model = Some(m);
+            keep
+        }
+    }
+
+    impl Tool for Picker {
+        fn frame(&mut self, ui: &mut Ui, bd: &Backdrop) -> bool {
+            match self.phase {
+                Phase::Pick => match self.pick(ui, bd) {
+                    None => true,
+                    Some(None) => {
+                        self.model.is_some() && {
+                            self.phase = Phase::Dialog;
+                            true
+                        }
+                    }
+                    Some(Some(c)) => {
+                        self.last = Some(c);
+                        match self.cfg.after_pick {
+                            1 => {
+                                let _ =
+                                    crate::win::clipboard_set_text(&format!("#{}", format_hex(c)));
+                                false
+                            }
+                            2 => {
+                                let _ = crate::win::clipboard_set_text(&format_rgb(c));
+                                false
+                            }
+                            _ => {
+                                self.model = Some(Model::new(c));
+                                self.phase = Phase::Dialog;
+                                true
+                            }
+                        }
+                    }
+                },
+                Phase::Dialog => self.dialog(ui, bd),
+            }
+        }
+
+        fn cursor(&self) -> crate::win::Cursor {
+            match self.phase {
+                Phase::Pick => crate::win::Cursor::Cross,
+                Phase::Dialog => crate::win::Cursor::Arrow,
+            }
+        }
+
+        fn save(&self, settings: &mut Settings) {
+            if let Some(c) = self.last {
+                settings.picker.last = c;
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ tests
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowRect};
 
     #[test]
@@ -1785,6 +2249,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn dialog_geometry() {
         for scale in [1.0f32, 1.25, 1.5, 2.0] {
@@ -1833,6 +2298,7 @@ mod tests {
         assert_eq!(sv_marker(l.sv, 1.0, 0.0), (l.sv.0 + 199, l.sv.1 + 199));
     }
 
+    #[cfg(windows)]
     #[test]
     fn title_strip_hits_and_content_offset() {
         for scale in [1.0f32, 1.5, 2.0] {
@@ -1870,6 +2336,7 @@ mod tests {
         assert_eq!(b[3 * 3], 0x00FFFF); // half way = cyan
     }
 
+    #[cfg(windows)]
     fn windows_of_class(class: &str) -> Vec<RECT> {
         struct Ctx(Vec<u16>, Vec<RECT>);
         unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> i32 {
@@ -1889,6 +2356,7 @@ mod tests {
         ctx.1
     }
 
+    #[cfg(windows)]
     #[test]
     fn pick_surface_window_exists_then_goes_away() {
         crate::win::init_dpi();
@@ -1911,6 +2379,7 @@ mod tests {
         assert!(windows_of_class("ZashPickerDialog").is_empty());
     }
 
+    #[cfg(windows)]
     #[test]
     #[ignore = "activates a topmost dialog (steals focus); run with --ignored"]
     fn dialog_window_has_expected_size_and_closes_on_stop() {

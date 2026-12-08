@@ -58,6 +58,8 @@ fn trace_frame(name: &str, shot: &Shot) {
 
 /// Scroll the content under `rect` with the mouse wheel until the end, Esc/Space, or `cancel`.
 pub fn capture(rect: Rect4, interval_ms: u64, cancel: &AtomicBool) -> Result<Outcome, String> {
+    #[cfg(not(windows))]
+    win::continuous_capture()?;
     let (x, y, w, h) = rect;
     let wa = win::work_area();
     let notice = win::Notice::show(

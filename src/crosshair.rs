@@ -2,15 +2,22 @@
 //! panel with a magnified live view, the cursor coordinates and the hotkey help. Everything is
 //! native Win32 on its own thread and independent of the main toolbar window.
 
+// Win32 overlays: on other systems only the portable model/config helpers are used.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
+
 use crate::win;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Once};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::*;
+#[cfg(windows)]
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 type Rect4 = (i32, i32, i32, i32); // x, y, w, h
@@ -272,6 +279,7 @@ impl Drop for CrosshairHandle {
     }
 }
 
+#[cfg(windows)]
 pub fn start(mut cfg: CrosshairConfig) -> Result<CrosshairHandle, String> {
     cfg.sanitize();
     let stop = Arc::new(AtomicBool::new(false));
@@ -294,14 +302,17 @@ pub fn start(mut cfg: CrosshairConfig) -> Result<CrosshairHandle, String> {
 
 // ------------------------------------------------------------------ win32 helpers
 
+#[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+#[cfg(windows)]
 fn rgb(c: [u8; 3]) -> u32 {
     c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16
 }
 
+#[cfg(windows)]
 fn fill(dc: HDC, r: Rect4, color: [u8; 3]) {
     let rc = RECT {
         left: r.0,
@@ -317,6 +328,7 @@ fn fill(dc: HDC, r: Rect4, color: [u8; 3]) {
     }
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn line_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => return 1,
@@ -339,6 +351,7 @@ unsafe extern "system" fn line_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => return 1,
@@ -362,8 +375,10 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
+#[cfg(windows)]
 static REGISTER: Once = Once::new();
 
+#[cfg(windows)]
 fn register_classes() {
     REGISTER.call_once(|| {
         // SAFETY: class data outlives each registration call; existing classes are tolerated.
@@ -397,6 +412,7 @@ fn register_classes() {
     });
 }
 
+#[cfg(windows)]
 /// Click-through, topmost, non-activating layered window excluded from screen capture.
 fn create_overlay(
     class: &str,
@@ -436,6 +452,7 @@ fn create_overlay(
 
 // ------------------------------------------------------------------ line windows
 
+#[cfg(windows)]
 struct LineWin {
     hwnd: HWND,
     rect: Rect4,
@@ -443,6 +460,7 @@ struct LineWin {
     alpha: u8,
 }
 
+#[cfg(windows)]
 impl LineWin {
     fn new(hwnd: HWND, rect: Rect4) -> LineWin {
         LineWin {
@@ -482,6 +500,7 @@ impl LineWin {
 
 // ------------------------------------------------------------------ info panel
 
+#[cfg(windows)]
 struct Panel {
     hwnd: HWND,
     w: i32,
@@ -497,6 +516,7 @@ struct Panel {
     src: Rect4,
 }
 
+#[cfg(windows)]
 impl Panel {
     fn new(hwnd: HWND, w: i32, size: i32) -> Result<Panel, String> {
         let fh = ((12 * w.min(244)) / 244).max(9);
@@ -660,6 +680,7 @@ impl Panel {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Panel {
     fn drop(&mut self) {
         // SAFETY: releases exactly the GDI objects created in `Panel::new`.
@@ -677,6 +698,7 @@ impl Drop for Panel {
     }
 }
 
+#[cfg(windows)]
 fn draw_text(dc: HDC, s: &str, r: Rect4, align: u32) {
     let w: Vec<u16> = s.encode_utf16().collect();
     let mut rc = RECT {
@@ -697,6 +719,7 @@ fn draw_text(dc: HDC, s: &str, r: Rect4, align: u32) {
     }
 }
 
+#[cfg(windows)]
 /// Draw the current arrow cursor with its hotspot at (x, y).
 fn draw_cursor(dc: HDC, x: i32, y: i32) {
     // SAFETY: CURSORINFO/ICONINFO are plain data; bitmaps returned by GetIconInfo are freed.
@@ -734,12 +757,14 @@ fn draw_cursor(dc: HDC, x: i32, y: i32) {
 
 // ------------------------------------------------------------------ thread main
 
+#[cfg(windows)]
 struct Windows {
     v: LineWin,
     h: LineWin,
     panel_hwnd: HWND,
 }
 
+#[cfg(windows)]
 impl Windows {
     fn destroy(&self) {
         // SAFETY: destroys windows owned by this thread.
@@ -753,6 +778,7 @@ impl Windows {
     }
 }
 
+#[cfg(windows)]
 fn create_all(cfg: &CrosshairConfig) -> Result<Windows, String> {
     register_classes();
     let wa = win::work_area();
@@ -794,6 +820,7 @@ fn create_all(cfg: &CrosshairConfig) -> Result<Windows, String> {
     result
 }
 
+#[cfg(windows)]
 fn run(cfg: CrosshairConfig, stop: Arc<AtomicBool>, ready: mpsc::Sender<Result<(), String>>) {
     let wins = match create_all(&cfg) {
         Ok(w) => w,
@@ -898,12 +925,190 @@ fn run(cfg: CrosshairConfig, stop: Arc<AtomicBool>, ready: mpsc::Sender<Result<(
     }
 }
 
+// ------------------------------------------------------------------ frozen-screen version
+
+/// Screen crosshair on a frozen picture of the screen (systems without Win32 overlay windows).
+#[cfg(not(windows))]
+pub mod snap {
+    use super::*;
+    use crate::settings::Settings;
+    use crate::snap_tools::{vk_down, Backdrop, Tool};
+    use crate::ui::Ui;
+    use macroquad::prelude::*;
+
+    fn rgb_a(c: [u8; 3], a: f32) -> Color {
+        Color::new(
+            c[0] as f32 / 255.0,
+            c[1] as f32 / 255.0,
+            c[2] as f32 / 255.0,
+            a,
+        )
+    }
+
+    pub struct Cross {
+        cfg: CrosshairConfig,
+        mode: Mode,
+        cursor: (i32, i32),
+    }
+
+    impl Cross {
+        pub fn new(mut cfg: CrosshairConfig, bd: &Backdrop, ui: &Ui) -> Cross {
+            cfg.sanitize();
+            Cross {
+                mode: Mode::new(cfg.style),
+                cursor: bd.cursor(ui),
+                cfg,
+            }
+        }
+
+        fn panel(&self, ui: &Ui, bd: &Backdrop) {
+            let size = self.cfg.size as i32;
+            let pw = self.cfg.panel_w() as f32;
+            let (px, py) = (screen_width() - pw, screen_height() - PANEL_H as f32);
+            let blue = rgb_a(PANEL_BLUE, 1.0);
+            ui.rect(px, py, pw, PANEL_H as f32, blue);
+
+            // Magnified view with the crosshair at the cursor pixel.
+            let bounds = bd.bounds();
+            let src = zoom_source_rect(self.cursor, (size, VIEW_H), self.cfg.zoom, bounds);
+            let (vx0, vy0) = (px + BORDER as f32, py + BORDER as f32);
+            bd.draw_part(src, (vx0, vy0, size as f32, VIEW_H as f32), self.cfg.smooth);
+            let (vx, vy) = cursor_in_view(self.cursor, src, (size, VIEW_H));
+            let (gx, gy) = (vx0 + vx as f32, vy0 + vy as f32);
+            let color = rgb_a(self.cfg.color, 1.0);
+            let t = if self.cfg.thin { 1.0 } else { 3.0 };
+            let (right, bottom) = (vx0 + size as f32, vy0 + VIEW_H as f32);
+            let hline = |y: f32, th: f32| {
+                let (y0, y1) = (
+                    (y - (th - 1.0) / 2.0).max(vy0),
+                    (y + (th + 1.0) / 2.0).min(bottom),
+                );
+                if y1 > y0 {
+                    draw_rectangle(vx0, y0, size as f32, y1 - y0, color);
+                }
+            };
+            if self.mode.reading {
+                let half = BAND_H as f32 / 2.0 * VIEW_H as f32 / src.3.max(1) as f32;
+                hline(gy - half, 1.0);
+                hline(gy + half, 1.0);
+            } else {
+                let vline = |x: f32, th: f32| {
+                    let (x0, x1) = (
+                        (x - (th - 1.0) / 2.0).max(vx0),
+                        (x + (th + 1.0) / 2.0).min(right),
+                    );
+                    if x1 > x0 {
+                        draw_rectangle(x0, vy0, x1 - x0, VIEW_H as f32, color);
+                    }
+                };
+                match self.mode.style {
+                    STYLE_HORIZONTAL => hline(gy, t),
+                    STYLE_VERTICAL => vline(gx, t),
+                    STYLE_DOT => {
+                        let d = if self.cfg.thin { 5.0 } else { 9.0 };
+                        draw_rectangle(gx - d / 2.0, gy - d / 2.0, d, d, color);
+                    }
+                    _ => {
+                        hline(gy, t);
+                        vline(gx, t);
+                    }
+                }
+            }
+            if self.cfg.show_mouse {
+                let a = vec2(gx, gy);
+                let (b, c) = (a + vec2(0.0, 16.0), a + vec2(11.0, 11.0));
+                draw_triangle(a, b, c, WHITE);
+                draw_triangle_lines(a, b, c, 1.0, BLACK);
+            }
+
+            // Coordinates bar and help lines.
+            let fh = ((12 * (pw as i32).min(244)) / 244).max(9) as f32;
+            let bar_y = py + (BORDER + VIEW_H) as f32;
+            let bar = if self.mode.paused {
+                BAR_PAUSED
+            } else {
+                BAR_GREY
+            };
+            ui.rect(
+                px + BORDER as f32,
+                bar_y,
+                pw - 2.0 * BORDER as f32,
+                BAR_H as f32,
+                rgb_a(bar, 1.0),
+            );
+            let abs = (self.cursor.0 + bd.origin.0, self.cursor.1 + bd.origin.1);
+            ui.text_c(
+                &coord_text(abs.0, abs.1),
+                px + pw / 2.0,
+                bar_y + BAR_H as f32 / 2.0,
+                fh + 2.0,
+                BLACK,
+            );
+            let active = [
+                self.mode.paused,
+                self.mode.both(),
+                self.mode.horizontal(),
+                self.mode.vertical(),
+                self.mode.reading,
+                false,
+            ];
+            let top = bar_y + BAR_H as f32;
+            for (i, line) in HELP.iter().enumerate() {
+                let c = if active[i] { rgb_a(HILITE, 1.0) } else { WHITE };
+                let cy = top + (i as i32 * HELP_LINE_H) as f32 + HELP_LINE_H as f32 / 2.0;
+                ui.text(line, px + 8.0, cy, fh, c);
+            }
+        }
+    }
+
+    impl Tool for Cross {
+        fn frame(&mut self, ui: &mut Ui, bd: &Backdrop) -> bool {
+            if self.mode.update(&vk_down) {
+                return false;
+            }
+            if !self.mode.paused {
+                self.cursor = bd.cursor(ui);
+            }
+            bd.draw_full(WHITE);
+            let k = bd.k();
+            let slots = line_slots(
+                self.cursor,
+                bd.bounds(),
+                self.cfg.thin,
+                self.mode.style,
+                self.mode.reading,
+            );
+            for (i, slot) in slots.iter().enumerate() {
+                if let Some(r) = slot {
+                    let a = if self.mode.reading && i == 1 {
+                        BAND_ALPHA as f32 / 255.0
+                    } else {
+                        1.0
+                    };
+                    draw_rectangle(
+                        r.0 as f32 / k,
+                        r.1 as f32 / k,
+                        r.2 as f32 / k,
+                        r.3 as f32 / k,
+                        rgb_a(self.cfg.color, a),
+                    );
+                }
+            }
+            self.panel(ui, bd);
+            true
+        }
+
+        fn save(&self, _settings: &mut Settings) {}
+    }
+}
+
 // ------------------------------------------------------------------ tests
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::Cell;
+    #[cfg(windows)]
     use windows_sys::Win32::Foundation::TRUE;
 
     const VS: Rect4 = (0, 0, 1920, 1080);
@@ -1090,6 +1295,7 @@ mod tests {
         assert!(n.get() >= 1);
     }
 
+    #[cfg(windows)]
     fn class_of(h: HWND) -> String {
         let mut b = [0u16; 64];
         // SAFETY: buffer is valid for 64 u16.
@@ -1097,6 +1303,7 @@ mod tests {
         String::from_utf16_lossy(&b[..n.max(0) as usize])
     }
 
+    #[cfg(windows)]
     unsafe extern "system" fn collect(h: HWND, lp: LPARAM) -> i32 {
         let v = &mut *(lp as *mut Vec<HWND>);
         if class_of(h) == CLASS_LINE {
@@ -1105,6 +1312,7 @@ mod tests {
         TRUE
     }
 
+    #[cfg(windows)]
     fn lines() -> Vec<HWND> {
         let mut v: Vec<HWND> = Vec::new();
         // SAFETY: callback only touches the vector passed through LPARAM.
@@ -1114,12 +1322,14 @@ mod tests {
         v
     }
 
+    #[cfg(windows)]
     fn panel() -> HWND {
         let c = wide(CLASS_PANEL);
         // SAFETY: NUL-terminated class name.
         unsafe { FindWindowW(c.as_ptr(), std::ptr::null()) }
     }
 
+    #[cfg(windows)]
     fn rect_of(h: HWND) -> Rect4 {
         let mut r: RECT = unsafe { std::mem::zeroed() };
         // SAFETY: RECT filled by the call for a window handle we just found.
@@ -1127,6 +1337,7 @@ mod tests {
         (r.left, r.top, r.right - r.left, r.bottom - r.top)
     }
 
+    #[cfg(windows)]
     #[test]
     fn window_lifecycle() {
         assert!(lines().is_empty() && panel().is_null());

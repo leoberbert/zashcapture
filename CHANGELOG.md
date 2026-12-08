@@ -2,6 +2,13 @@
 
 ## Em desenvolvimento
 
+- Ícone do aplicativo (pico verde e vermelho sobre quadrado escuro): SVG e PNGs em `packaging/icons`, ícone da janela e da bandeja desenhados pelo mesmo código, `Icon=` no `.desktop`. CI no GitHub Actions (formatação, build e testes no Linux).
+- Linux: janela ativa pelo IPC do compositor (niri, Hyprland, sway); editor e demais janelas redimensionáveis são remapeadas para o compositor ladrilhar em vez de flutuar fora da tela.
+
+- Linux: lupa, conta-gotas, mira e régua implementadas sobre imagem congelada da tela, em tela cheia na janela principal (X11, Wayland e qualquer gerenciador); `Esc` fecha. Reaproveitam o modelo e os testes dos módulos Win32 (zoom, ticks, diálogo HSV, modos da mira); a régua ganhou `drag_rect` (com teste) para mover e redimensionar. Ícone de bandeja StatusNotifierItem com menu nativo do host. Modos automatizados: `--screenshot-tool magnifier|picker|crosshair|ruler` com `ZASHCAPTURE_TEST_POINTER=x,y` e `ZASHCAPTURE_TEST_CLICK=1`.
+
+- Porte para Linux (X11/XWayland): camada `win_linux.rs` com geometria RandR, captura (X11 `GetImage` + cursor XFixes; Wayland por `org.gnome.Shell.Screenshot`, `grim`, `spectacle` ou `gnome-screenshot`), janela sem moldura/sobreposição/arrasto/redimensionamento, lista de janelas EWMH, teclado/ponteiro/roda sintética (XTest), atalhos globais (XGrabKey), área de transferência (`wl-copy`/`xclip`), impressão CUPS, início automático XDG, caminhos XDG, fontes via fontconfig e gravador com áudio via `parecord`. Lupa, conta-gotas, mira e régua, bandeja, gravador e captura rolável no Wayland ficam indisponíveis e informam isso. Verificado: `cargo test --release` (196 testes), `--self-test`, `--screenshot`, captura real em niri/XWayland e sobreposição em tela cheia. Windows não foi recompilado nesta sessão (sem alvo Windows no ambiente).
+
 - Captura rolável real (costura tolerante a cursor e barra de rolagem), editor com abas, 10 menus, seleção retangular/elipse/livre, efeitos e diálogos; destinos e-mail, Office, FTP e impressora; barra com menus nativos, bandeja, arrastar/minimizar/fechar; janela Configurações; gravador AVI; lupa, conta-gotas, mira e régua.
 - Correções: cliques perdidos por controle de acessibilidade sobreposto; botões da barra inertes; atalhos padrão trocados em relação ao programa real.
 - Barra principal volta a ser movível pelo botão de arrastar; a posição é salva ao soltar. O arrasto segue o cursor quadro a quadro, sem laço modal interno (laço modal causava encerramento por reentrância do Macroquad).

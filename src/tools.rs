@@ -1,12 +1,19 @@
 //! Screen tools host: magnifier, colour picker, crosshair and ruler run as independent native
 //! windows; this keeps their handles, persists their last state and toggles them on request.
 
+#[cfg(windows)]
 use crate::crosshair::{self, CrosshairHandle};
+#[cfg(windows)]
 use crate::magnifier::{self, MagnifierHandle};
+#[cfg(windows)]
 use crate::picker::{self, PickerHandle};
+#[cfg(windows)]
 use crate::ruler::{self, RulerHandle};
-use crate::settings::{Action, Settings};
+#[cfg(windows)]
+use crate::settings::Action;
+use crate::settings::Settings;
 
+#[cfg(windows)]
 #[derive(Default)]
 pub struct Tools {
     magnifier: Option<MagnifierHandle>,
@@ -15,6 +22,7 @@ pub struct Tools {
     ruler: Option<RulerHandle>,
 }
 
+#[cfg(windows)]
 impl Tools {
     /// Start the tool for `action`, or stop it when it is already running.
     pub fn toggle(&mut self, action: Action, s: &mut Settings) -> Result<(), String> {
@@ -100,4 +108,19 @@ impl Tools {
             Self::remember_picker(&h, s);
         }
     }
+}
+
+/// Elsewhere the tools run inside the main window on a frozen picture (`snap_tools`), so there
+/// is no separate host: this only keeps the few calls the application makes on every system.
+#[cfg(not(windows))]
+#[derive(Default)]
+pub struct Tools;
+
+#[cfg(not(windows))]
+impl Tools {
+    pub fn poll(&mut self, _s: &mut Settings) -> bool {
+        false
+    }
+
+    pub fn stop_all(&mut self, _s: &mut Settings) {}
 }

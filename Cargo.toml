@@ -2,7 +2,7 @@
 name = "zashcapture"
 version = "0.2.0"
 edition = "2021"
-description = "ZashCapture - screen capture, annotate and record for Windows"
+description = "ZashCapture - screen capture, annotate and record for Windows and Linux"
 
 [dependencies]
 macroquad = { version = "0.4", default-features = false }
@@ -34,6 +34,12 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_Com",
   "Win32_System_Registry",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.14", features = ["randr", "shape", "xfixes", "xtest"] }
+libc = "0.2"
+fontdue = "0.9"
+ksni = { version = "0.3.8", default-features = false, features = ["async-io", "blocking"] }
 
 [profile.release]
 lto = "thin"

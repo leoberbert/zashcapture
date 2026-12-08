@@ -8,7 +8,20 @@ use std::path::PathBuf;
 
 /// Expand `%MYDOCUMENTS%`, `%MYDESKTOP%`, `%COMPUTERNAME%` and `%USERNAME%` (reference "Auto Save" tips).
 pub fn expand_vars(s: &str) -> String {
+    #[cfg(windows)]
     let env = |k: &str| std::env::var(k).unwrap_or_default();
+    #[cfg(not(windows))]
+    let (user, computer) = (
+        std::env::var("USERNAME")
+            .or_else(|_| std::env::var("USER"))
+            .unwrap_or_default(),
+        std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .or_else(|_| std::fs::read_to_string("/etc/hostname").map(|h| h.trim().to_string()))
+            .unwrap_or_default(),
+    );
+    #[cfg(windows)]
+    let (user, computer) = (env("USERNAME"), env("COMPUTERNAME"));
     s.replace(
         "%MYDOCUMENTS%",
         &win::user_folder("Documents").to_string_lossy(),
@@ -17,8 +30,8 @@ pub fn expand_vars(s: &str) -> String {
         "%MYDESKTOP%",
         &win::user_folder("Desktop").to_string_lossy(),
     )
-    .replace("%COMPUTERNAME%", &env("COMPUTERNAME"))
-    .replace("%USERNAME%", &env("USERNAME"))
+    .replace("%COMPUTERNAME%", &computer)
+    .replace("%USERNAME%", &user)
 }
 
 /// Border and automatic edge effect, applied to every capture before it is delivered.
@@ -179,8 +192,9 @@ mod tests {
     #[test]
     fn expands_documented_variables() {
         std::env::set_var("USERNAME", "ana");
-        let s = expand_vars("%MYDOCUMENTS%\\Cap-%USERNAME%");
-        assert!(s.ends_with("Documents\\Cap-ana"), "{s}");
+        let s = expand_vars("%MYDOCUMENTS%/Cap-%USERNAME%");
+        let docs = win::user_folder("Documents");
+        assert_eq!(s, format!("{}/Cap-ana", docs.display()));
         assert!(!expand_vars("%MYDESKTOP%").contains('%'));
     }
 
