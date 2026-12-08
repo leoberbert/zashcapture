@@ -29,3 +29,29 @@ jobs:
       - run: cargo fmt --check
       - run: cargo build --release
       - run: cargo test --release
+
+  windows:
+    name: Build e testes (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - run: cargo test --release
+
+  appimage:
+    name: AppImage (verificação)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Bibliotecas de compilação
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl1-mesa-dev libasound2-dev librsvg2-bin
+      - run: cargo build --release
+      - run: packaging/build-appimage.sh target/release/zashcapture ci dist
+      - name: Autoteste do AppImage
+        run: ./dist/ZashCapture-ci-x86_64.AppImage --appimage-extract-and-run --self-test dist/self-test.json

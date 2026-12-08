@@ -34,6 +34,14 @@ Funcionam de verdade: tela inteira e desktop virtual, janela ativa, seleção vi
 
 Captura rolável compõe a página inteira (clique no controle a rolar; Esc ou Espaço param). O gravador salva AVI MJPEG com áudio opcional. Consulte `FEATURE_PARITY.md` para as lacunas restantes.
 
+## Baixar
+
+Na [página de releases](https://github.com/leoberbert/zashcapture/releases/latest):
+
+- **Linux:** `ZashCapture-<versão>-x86_64.AppImage`. `chmod +x` e execute. Usa as bibliotecas X11 e OpenGL do sistema (veja os requisitos abaixo).
+- **Windows:** `ZashCapture-<versão>-windows-x64-portable.zip`. Extraia e abra `ZashCapture-portatil.cmd` para guardar as preferências na pasta `dados`, ao lado do programa, ou `ZashCapture.exe` para usar `%APPDATA%`.
+- `SHA256SUMS.txt` com os checksums. O executável do Windows não é assinado.
+
 ## Compilar e executar
 
 1. Instale o Rust estável.
@@ -80,7 +88,7 @@ Resumo do que ainda falta (detalhes em `FEATURE_PARITY.md`, `PENDENCIAS_PARIDADE
 - Janela ativa em GNOME e KDE (sem IPC implementado); no niri a captura também vai para a área de transferência.
 - HiDPI, vários monitores e X11 puro sem teste; Hyprland e sway sem teste.
 - Texto da interface pode ficar preto após muitos tamanhos de fonte (atlas de glifos do Macroquad); causa no uso normal ainda não identificada.
-- Distribuição: AppImage/`.deb`/AUR e workflow de release.
+- Distribuição: `.deb`/AUR, ícone embutido no `.exe` do Windows e assinatura do executável; o AppImage e o zip portátil ainda não foram publicados nem exercitados no GitHub Actions.
 
 **Windows**
 - As mudanças desta rodada (camada Linux, `cfg`) não foram recompiladas no Windows.

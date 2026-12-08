@@ -1,0 +1,148 @@
+name: Release
+
+# Manual: Actions -> Release -> Run workflow.
+# Gera o AppImage do Linux e o zip portátil do Windows e publica uma GitHub Release.
+# A tag precisa corresponder à versão do Cargo.toml (ex.: v0.2.0 para version = "0.2.0").
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag da release (ex.: v0.2.0). Deve corresponder à versão do Cargo.toml.'
+        required: true
+        type: string
+      prerelease:
+        description: 'Marcar como pré-lançamento'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validar tag e versão
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-].+)?$ ]]; then
+            echo "::error::A tag deve ser como v0.2.0 (sufixo opcional)."
+            exit 1
+          fi
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          if [ "${TAG#v}" != "$VERSION" ]; then
+            echo "::error::A tag $TAG não corresponde à versão $VERSION do Cargo.toml."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::A tag $TAG já existe."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: AppImage (Linux x86_64)
+    needs: validate
+    # Ubuntu 22.04: glibc mais antiga, o AppImage roda em mais distribuições.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Bibliotecas de compilação
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl1-mesa-dev libasound2-dev librsvg2-bin
+      - run: cargo test --release
+      - run: cargo build --release
+      - name: AppImage
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          packaging/build-appimage.sh target/release/zashcapture "$VERSION" dist
+          (cd dist && sha256sum ZashCapture-*.AppImage | tee SHA256SUMS-linux.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Zip portátil (Windows x64)
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      # os testes do Windows rodam no CI (ci.yml); aqui só o build do pacote
+      - run: cargo build --release --target x86_64-pc-windows-msvc
+      - name: Montar o pacote portátil
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          $name = "ZashCapture-$env:VERSION-windows-x64-portable"
+          New-Item -ItemType Directory -Path "dist/$name" -Force | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/zashcapture.exe "dist/$name/ZashCapture.exe"
+          Copy-Item LICENSE, README.md, CREDITS.md "dist/$name/"
+          # Iniciador portátil: preferências e dados ficam na pasta "dados", ao lado do programa.
+          @'
+          @echo off
+          set "ZASHCAPTURE_HOME=%~dp0dados"
+          start "" "%~dp0ZashCapture.exe" %*
+          '@ | Set-Content -Path "dist/$name/ZashCapture-portatil.cmd" -Encoding ascii
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          Remove-Item -Recurse -Force "dist/$name"
+          (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Set-Content "dist/SHA256SUMS-windows.txt" -Encoding ascii
+          Get-Content "dist/SHA256SUMS-windows.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publicar a GitHub Release
+    needs: [validate, linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Reunir os checksums
+        run: |
+          cd dist
+          cat SHA256SUMS-linux.txt SHA256SUMS-windows.txt > SHA256SUMS.txt
+          rm SHA256SUMS-linux.txt SHA256SUMS-windows.txt
+          cat SHA256SUMS.txt
+      - name: Criar a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          FLAGS=()
+          if [ "$PRERELEASE" = "true" ]; then FLAGS+=(--prerelease); fi
+          gh release create "$TAG" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "ZashCapture $TAG" \
+            --generate-notes \
+            "${FLAGS[@]}"

@@ -2,6 +2,8 @@
 
 ## Em desenvolvimento
 
+- CI/CD: o CI agora também compila e testa no Windows e verifica o AppImage; o workflow manual `Release` valida a tag contra a versão do `Cargo.toml`, gera o AppImage (`packaging/build-appimage.sh`, verificado localmente com o autoteste) e o zip portátil do Windows, e publica a GitHub Release com `SHA256SUMS.txt`.
+
 - Ícone do aplicativo (pico verde e vermelho sobre quadrado escuro): SVG e PNGs em `packaging/icons`, ícone da janela e da bandeja desenhados pelo mesmo código, `Icon=` no `.desktop`. CI no GitHub Actions (formatação, build e testes no Linux).
 - Linux: janela ativa pelo IPC do compositor (niri, Hyprland, sway); editor e demais janelas redimensionáveis são remapeadas para o compositor ladrilhar em vez de flutuar fora da tela.
 

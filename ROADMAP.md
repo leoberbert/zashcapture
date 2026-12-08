@@ -67,7 +67,8 @@
 - [ ] PipeWire e portal de screencast (gravador e captura rolável no Wayland); portal GlobalShortcuts.
 - [ ] Janela ativa em GNOME e KDE; teste em Hyprland, sway, X11 puro, HiDPI e vários monitores.
 - [ ] Investigar o texto preto por esgotamento do atlas de fontes do Macroquad.
-- [ ] AppImage, `.deb`, AUR e workflow de release.
+- [x] AppImage (Linux) e zip portátil (Windows) por workflow de release manual (`.github/workflows/release.yml`).
+- [ ] `.deb`, AUR, ícone embutido no `.exe` e assinatura do executável do Windows.
 
 ## 10. Distribuição
 
