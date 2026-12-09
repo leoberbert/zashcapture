@@ -53,8 +53,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Bibliotecas de compilação
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl1-mesa-dev libasound2-dev librsvg2-bin xvfb libgl1-mesa-dri
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl1-mesa-dev libasound2-dev librsvg2-bin xvfb libgl1-mesa-dri desktop-file-utils
       - run: cargo build --release
       - run: packaging/build-appimage.sh target/release/zashcapture ci dist
-      - name: Autoteste do AppImage
-        run: xvfb-run -a ./dist/ZashCapture-ci-x86_64.AppImage --appimage-extract-and-run --self-test dist/self-test.json
+      - name: Verificar pacote e integração do desktop
+        run: xvfb-run -a packaging/check-appimage.sh ./dist/ZashCapture-ci-x86_64.AppImage

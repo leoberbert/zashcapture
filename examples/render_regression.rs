@@ -7,6 +7,7 @@ fn conf() -> Conf {
         window_title: "ZashCapture: regressão de cores".into(),
         window_width: 640,
         window_height: 240,
+        window_resizable: false,
         platform: miniquad::conf::Platform {
             swap_interval: Some(0),
             ..Default::default()
@@ -43,7 +44,11 @@ fn draw_sample(font: &Font, texture: &Texture2D) {
 #[macroquad::main(conf)]
 async fn main() {
     let args: Vec<_> = std::env::args().collect();
-    let font = load_ttf_font(&args[1]).await.unwrap();
+    let mut font = load_ttf_font(&args[1]).await.unwrap();
+    // Atlas growth repacks glyphs at different UV coordinates. Linear interpolation
+    // can then differ by one RGBA level without corruption; nearest sampling keeps
+    // this exact-pixel regression deterministic while retaining glyph coverage.
+    font.set_filter(FilterMode::Nearest);
     let texture = Texture2D::from_rgba8(
         2,
         2,
@@ -105,10 +110,16 @@ async fn main() {
                 },
             );
         }
+        // Finish the batch that grew the atlas before comparing a fresh reference
+        // frame: queued geometry can still contain pre-repack glyph coordinates.
+        next_frame().await;
+        draw_sample(&font, &texture);
         let during = get_screen_data();
         let row_bytes = before.width as usize * 4;
+        // OpenGL readback is bottom-up: the menu occupies the last 60 rows.
+        let menu_start = (before.height as usize - 60) * row_bytes;
         assert!(
-            &during.bytes[..row_bytes * 60] == &before.bytes[..row_bytes * 60],
+            during.bytes[menu_start..] == before.bytes[menu_start..],
             "existing menu glyphs changed during atlas growth at frame {frame}"
         );
         next_frame().await;
@@ -125,7 +136,7 @@ async fn main() {
     let mut image_changed = 0;
     for y in 0..200 {
         for x in 0..before.width as usize {
-            let i = (y * before.width as usize + x) * 4;
+            let i = ((before.height as usize - 1 - y) * before.width as usize + x) * 4;
             if before.bytes[i..i + 4] != after.bytes[i..i + 4] {
                 if y < 60 {
                     text_changed += 1;

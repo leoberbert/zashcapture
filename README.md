@@ -42,6 +42,8 @@ Na [página de releases](https://github.com/leoberbert/zashcapture/releases/late
 - **Windows:** `ZashCapture-<versão>-windows-x64-portable.zip`. Extraia e abra `ZashCapture-portatil.cmd` para guardar as preferências na pasta `dados`, ao lado do programa, ou `ZashCapture.exe` para usar `%APPDATA%`.
 - `SHA256SUMS.txt` com os checksums. O executável do Windows não é assinado.
 
+Para o ícone aparecer no menu e no dock (incluindo Niri), guarde o AppImage em uma pasta permanente e execute `./ZashCapture-<versão>-x86_64.AppImage --install-desktop`. Isso instala o atalho e os ícones no diretório de dados do usuário, sem root. Depois, abra pelo menu do desktop. Se mover o AppImage, execute o comando novamente. A miniatura do arquivo `.AppImage` no gerenciador de arquivos depende do suporte dele a AppImages; não é o ícone do dock.
+
 ## Compilar e executar
 
 1. Instale o Rust estável.
@@ -87,10 +89,10 @@ Resumo do que ainda falta (detalhes em `FEATURE_PARITY.md`, `PENDENCIAS_PARIDADE
 - Atalhos globais no Wayland (portal GlobalShortcuts) e lista de janelas fora de X11/niri/Hyprland/sway.
 - Janela ativa em GNOME e KDE (sem IPC implementado); no niri a captura também vai para a área de transferência.
 - HiDPI, vários monitores e X11 puro sem teste; Hyprland e sway sem teste.
-- Distribuição: `.deb`/AUR, ícone embutido no `.exe` do Windows e assinatura do executável; o AppImage e o zip portátil ainda não foram publicados nem exercitados no GitHub Actions.
+- Distribuição: `.deb`/AUR, ícone embutido no `.exe` do Windows e assinatura do executável.
 
 **Windows**
-- As mudanças desta rodada (camada Linux, `cfg`) não foram recompiladas no Windows.
+- Builds e testes executados no Windows pelo CI; interação visual no Windows ainda exige validação manual.
 
 **Paridade com a referência**
 - Janelas de configuração das ferramentas de tela, editor de vídeo, escaneamento (WIA), auto-ocultar da barra, testes em 150%/200% de DPI e com vários monitores.

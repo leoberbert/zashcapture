@@ -15,10 +15,9 @@ APPDIR="$WORK/ZashCapture.AppDir"
 install -Dm755 "$BIN" "$APPDIR/usr/bin/zashcapture"
 install -Dm644 "$ROOT/packaging/zashcapture.desktop" "$APPDIR/usr/share/applications/zashcapture.desktop"
 cp "$ROOT/packaging/zashcapture.desktop" "$APPDIR/zashcapture.desktop"
-cp -r "$ROOT/packaging/icons/hicolor" "$APPDIR/usr/share/icons/" 2>/dev/null || {
-  mkdir -p "$APPDIR/usr/share/icons"
-  cp -r "$ROOT/packaging/icons/hicolor" "$APPDIR/usr/share/icons/"
-}
+mkdir -p "$APPDIR/usr/share/icons"
+cp -r "$ROOT/packaging/icons/hicolor" "$APPDIR/usr/share/icons/"
+install -Dm755 "$ROOT/packaging/install-desktop.sh" "$APPDIR/install-desktop.sh"
 cp "$ROOT/packaging/icons/hicolor/256x256/apps/zashcapture.png" "$APPDIR/zashcapture.png"
 ln -s zashcapture.png "$APPDIR/.DirIcon"
 install -Dm644 "$ROOT/LICENSE" "$APPDIR/usr/share/licenses/zashcapture/LICENSE"
@@ -26,6 +25,9 @@ install -Dm644 "$ROOT/LICENSE" "$APPDIR/usr/share/licenses/zashcapture/LICENSE"
 cat > "$APPDIR/AppRun" <<'RUN'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
+if [ "${1:-}" = "--install-desktop" ]; then
+  exec "$HERE/install-desktop.sh"
+fi
 exec "$HERE/usr/bin/zashcapture" "$@"
 RUN
 chmod +x "$APPDIR/AppRun"

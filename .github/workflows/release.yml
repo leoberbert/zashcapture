@@ -62,16 +62,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Bibliotecas de compilação
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl1-mesa-dev libasound2-dev librsvg2-bin xvfb libgl1-mesa-dri
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl1-mesa-dev libasound2-dev librsvg2-bin xvfb libgl1-mesa-dri fonts-dejavu-core desktop-file-utils
       # servidor X virtual: os testes do gravador capturam a tela de verdade
       - run: xvfb-run -a cargo test --release
       - run: cargo build --release
+      - name: Regressão GPU de cores e fontes
+        run: xvfb-run -a cargo run --release --example render_regression -- /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /tmp/render-regression.png
       - name: AppImage
         env:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           packaging/build-appimage.sh target/release/zashcapture "$VERSION" dist
           (cd dist && sha256sum ZashCapture-*.AppImage | tee SHA256SUMS-linux.txt)
+      - name: Verificar pacote e integração do desktop
+        run: xvfb-run -a packaging/check-appimage.sh "dist/ZashCapture-${{ needs.validate.outputs.version }}-x86_64.AppImage"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-appimage
@@ -133,6 +137,7 @@ jobs:
           cd dist
           cat SHA256SUMS-linux.txt SHA256SUMS-windows.txt > SHA256SUMS.txt
           rm SHA256SUMS-linux.txt SHA256SUMS-windows.txt
+          sha256sum -c SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Criar a release
         env:
