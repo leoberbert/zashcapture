@@ -129,16 +129,11 @@ impl X11Display {
             7 => {
                 let x = event.xcrossing.x as libc::c_float;
                 let y = event.xcrossing.y as libc::c_float;
-                let state = event.xcrossing.state as libc::c_long;
-
-                let btn = match () {
-                    _ if (state & Button1MotionMask) != 0 => MouseButton::Left,
-                    _ if (state & Button2MotionMask) != 0 => MouseButton::Middle,
-                    _ if (state & Button3MotionMask) != 0 => MouseButton::Right,
-                    _ => MouseButton::Unknown,
-                };
-                event_handler.mouse_enter_event( btn , x, y);
-
+                // EnterNotify describes pointer crossing, not a new button press.
+                // Passing a held button makes Macroquad synthesize mouse_pressed,
+                // which can activate a control merely because the window was mapped.
+                // Real clicks are delivered separately through ButtonPress above.
+                event_handler.mouse_enter_event(MouseButton::Unknown, x, y);
             }
             8 => {
                 event_handler.mouse_leave_event();

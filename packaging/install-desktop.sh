@@ -12,7 +12,7 @@ case "$APPIMAGE" in *'
 '*) echo 'Caminho do AppImage não pode conter quebra de linha.' >&2; exit 1;; esac
 {
   printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=ZashCapture' 'Comment=Captura, anotação e gravação de tela'
-  printf 'Exec="%s"\n' "$EXE"
+  printf 'Exec="%s" --appimage-extract-and-run\n' "$EXE"
   printf '%s\n' 'Icon=zashcapture' 'Terminal=false' 'Categories=Graphics;Utility;' 'StartupWMClass=zashcapture'
 } > "$DATA/applications/zashcapture.desktop"
 if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$DATA/applications"; fi

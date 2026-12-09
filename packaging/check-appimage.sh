@@ -20,4 +20,15 @@ fi
 # This mode has three independent steps; all must pass.
 test "$(grep -c '"passed": true' "$WORK/self-test.json")" = 3
 ! grep -q '"passed": false' "$WORK/self-test.json"
+# Unlike --self-test, normal startup exercises the window mapping and input loop.
+# The app must remain open until the smoke test deliberately terminates it.
+set +e
+timeout --signal=TERM 3s "$IMAGE" --appimage-extract-and-run > "$WORK/startup.log" 2>&1
+STATUS=$?
+set -e
+if [ "$STATUS" -ne 124 ]; then
+  cat "$WORK/startup.log" >&2
+  printf 'Inicialização normal encerrou prematuramente (status %s)\\n' "$STATUS" >&2
+  exit 1
+fi
 printf 'AppImage: integração do desktop e autoteste OK\n'

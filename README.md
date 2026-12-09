@@ -44,6 +44,8 @@ Na [página de releases](https://github.com/leoberbert/zashcapture/releases/late
 
 Para o ícone aparecer no menu e no dock (incluindo Niri), guarde o AppImage em uma pasta permanente e execute `./ZashCapture-<versão>-x86_64.AppImage --install-desktop`. Isso instala o atalho e os ícones no diretório de dados do usuário, sem root. Depois, abra pelo menu do desktop. Se mover o AppImage, execute o comando novamente. A miniatura do arquivo `.AppImage` no gerenciador de arquivos depende do suporte dele a AppImages; não é o ícone do dock.
 
+Sem FUSE disponível, use `./ZashCapture-<versão>-x86_64.AppImage --appimage-extract-and-run` (também antes de `--install-desktop`). O atalho instalado já usa esse modo e não requer montagem FUSE.
+
 ## Compilar e executar
 
 1. Instale o Rust estável.

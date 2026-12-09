@@ -2,6 +2,7 @@
 
 ## Em desenvolvimento
 
+- Linux/X11: entrar com o ponteiro na barra recém-aberta deixa de gerar um clique falso que podia fechar o aplicativo imediatamente. O atalho do AppImage inicia sem depender de FUSE; o teste do pacote agora também exige que a inicialização normal permaneça aberta.
 - AppImage: `--install-desktop` instala o ícone e o atalho de menu/dock no perfil do usuário, sem root; o CI verifica essa integração no pacote real. A release valida a regressão gráfica e os checksums antes de publicar a tag com AppImage e Windows portátil.
 - UX: controles e títulos com melhor contraste e alvos maiores; configurações agrupadas em um painel central com ações explícitas; editor com comandos adaptados à largura disponível; ferramentas de tela com instruções, indicação de imagem congelada e botão para voltar à barra. Falhas ao copiar cores deixam de ser silenciosas.
 - Corrigido descarte de texturas OpenGL no Miniquad: o cache mantinha identificadores apagados e podia deixar imagens novas sem pixels, incluindo o texto dos menus. Patch local do Miniquad 0.4.11 e regressão GPU com comparação de cores e crescimento do atlas.
