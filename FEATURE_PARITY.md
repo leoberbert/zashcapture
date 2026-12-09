@@ -85,12 +85,14 @@ Ainda não equivalente: gravador gera AVI MJPEG (+ áudio PCM), não WMV, e não
 | Recurso no Linux | Status |
 |---|---|
 | Captura de tela inteira/região/livre, destinos editor, área de transferência, arquivo, impressora (CUPS) | Implementado; área de transferência de imagem, impressão e captura X11 direta ainda sem teste manual |
-| Captura de janela/objeto | Só janelas X11 com EWMH (`_NET_CLIENT_LIST_STACKING`); sem controles filhos; no Wayland puro a lista é vazia |
+| Captura de janela pelo botão “Janela ativa” | No Niri, oculta a barra e permite clicar na janela de origem; fora do Niri, mantém a captura da janela ativa |
+| Captura de janela/objeto | No Niri, usa o mesmo seletor visual de janela inteira. Nas demais sessões Linux, seleciona apenas janelas listadas por X11/EWMH; sem seleção de controles filhos |
 | Atalhos globais | XGrabKey; no Wayland só com janela X11 em foco (portal GlobalShortcuts não implementado) |
 | Gravador, captura rolável | Só sessão X11 (sem teste em X11 real); no Wayland recusam com mensagem (exigiria PipeWire/portal) |
 | Lupa, conta-gotas, mira, régua | Sobre imagem congelada da tela, em tela cheia (funciona em X11, Wayland e qualquer gerenciador); não são sobreposições vivas e transparentes a cliques como no Windows; estilos, atalhos da mira, grips e botões da régua, diálogo do conta-gotas e opções da lupa implementados; sem tela de configuração |
 | Bandeja | StatusNotifierItem (`ksni`) com menu nativo do host; verificado com o host do noctalia (Activate, menu, Configurações, Sair por D-Bus); sem host o ícone não existe e “fechar para a bandeja” minimiza |
 | Posição de janelas | Compositores que posicionam janelas (niri, sway) ignoram a posição pedida |
+| Submenus da barra | Em Wayland, abrem na mesma coluna com “Voltar”, sem área vazia lateral; em X11, continuam em cascata |
 | DPI/escala, múltiplos monitores | Não verificado |
 | Experiência das janelas | Controles com estados e foco visíveis, configurações em painel central, editor adaptável à largura e ferramentas congeladas com instruções e retorno explícito à barra; manter acessibilidade por teclado completa e escala de DPI como pendências |
 

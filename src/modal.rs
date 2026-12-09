@@ -122,6 +122,27 @@ struct Menu {
     /// Set by a host whose window is sized to the open submenu: the main column sits at the
     /// right edge of the window and the submenu opens to its left.
     sub_left: bool,
+    single_column: bool,
+    parents: Vec<(Vec<MenuItem>, usize)>,
+}
+
+impl Menu {
+    fn open_child(&mut self, row: usize) {
+        let mut children = std::mem::take(&mut self.items[row].children);
+        children.insert(0, MenuItem::item(0, "‹ Voltar\tEsc"));
+        self.parents
+            .push((std::mem::replace(&mut self.items, children), row));
+        self.key = None;
+    }
+
+    fn back(&mut self) {
+        if let Some((items, row)) = self.parents.pop() {
+            let mut children = std::mem::replace(&mut self.items, items);
+            children.remove(0);
+            self.items[row].children = children;
+            self.key = Some(row);
+        }
+    }
 }
 
 /// Measured popup column: width, height, and the top offset of every item.
@@ -183,9 +204,19 @@ impl<T> Modal<T> {
                 sub: None,
                 sub_left: false,
                 key: None,
+                single_column: false,
+                parents: Vec::new(),
                 hops,
             }),
         )
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn with_single_column(mut self) -> Self {
+        if let Body::Menu(m) = &mut self.body {
+            m.single_column = true;
+        }
+        self
     }
 
     /// Sets whether the open submenu opens to the left (see `Menu::sub_left`). No-op for other bodies.
@@ -831,6 +862,39 @@ fn draw_menu(m: &mut Menu, ui: &mut Ui, esc: bool) -> Option<Answer> {
     }
 
     let main_rect = [ox, oy, col.w, col.h];
+    if m.single_column {
+        if !m.parents.is_empty() && (esc || is_key_pressed(KeyCode::Left)) {
+            m.back();
+            return None;
+        }
+        if esc || (ui.pressed && !inside(mouse, main_rect)) {
+            return Some(Answer::Cancel);
+        }
+        if let Some(i) = hov_main {
+            m.key = Some(i);
+        }
+        if is_key_pressed(KeyCode::Down) {
+            m.key = step(&m.items, m.key, 1);
+        } else if is_key_pressed(KeyCode::Up) {
+            m.key = step(&m.items, m.key, -1);
+        }
+        let selected = clk_main.or_else(|| {
+            m.key.filter(|&i| {
+                enter_pressed()
+                    || (!m.items[i].children.is_empty() && is_key_pressed(KeyCode::Right))
+            })
+        });
+        if let Some(i) = selected {
+            if i == 0 && !m.parents.is_empty() {
+                m.back();
+            } else if m.items[i].children.is_empty() {
+                return Some(Answer::Item(m.items[i].id));
+            } else {
+                m.open_child(i);
+            }
+        }
+        return None;
+    }
     let sub_rect = sub_geo.as_ref().map(|(_, c, sx, sy)| [*sx, *sy, c.w, c.h]);
 
     if let Some(i) = hov_main {

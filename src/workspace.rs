@@ -2084,7 +2084,7 @@ impl Workspace {
             Cmd::About => self.open_message(
                 "Sobre o ZashCapture",
                 &format!(
-                    "ZashCapture {}\nCaptura de tela, edição e gravação para Windows.",
+                    "ZashCapture {}\nCaptura de tela, edição e gravação.",
                     env!("CARGO_PKG_VERSION")
                 ),
             ),

@@ -102,7 +102,7 @@ fn prop32(win: u32, name: &str, ty: impl Into<u32>, max: u32) -> Vec<u32> {
         .unwrap_or_default()
 }
 
-fn session_is_wayland() -> bool {
+pub(crate) fn session_is_wayland() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some()
         && std::env::var("XDG_SESSION_TYPE").map_or(true, |t| t != "x11")
 }
@@ -613,7 +613,12 @@ pub fn set_framed(
     // with resizable hints to be placed and sized by the compositor instead of overflowing.
     let fixed = frame == Frame::Toolbar;
     let previous = LAST_KIND.lock().ok().and_then(|mut k| k.replace(fixed));
-    if previous.is_some_and(|p| p != fixed) && viewable(w) {
+    let fixed_resize = fixed && session_is_wayland() && window_size(hwnd) != (cw, ch);
+    let remap = (previous.is_some_and(|p| p != fixed) || fixed_resize) && viewable(w);
+    let restore_focus = remap && fixed && is_foreground(hwnd);
+    // XWayland compositors can retain the old fixed geometry while mapped,
+    // even after the hints change (for example menu → About → toolbar).
+    if remap {
         if let Some(x) = x() {
             done(x.conn.unmap_window(w));
             std::thread::sleep(std::time::Duration::from_millis(60));
@@ -637,6 +642,9 @@ pub fn set_framed(
         Some((cw, ch)),
     );
     show_window(hwnd);
+    if restore_focus {
+        focus_window(hwnd);
+    }
 }
 
 /// Like `set_framed`, with the window centred in the work area of the monitor it is on now.
@@ -1078,18 +1086,8 @@ pub fn capturable_rect(hwnd: isize) -> Option<Rect4> {
 
 // ---------------------------------------------------------------- active window (compositors)
 
-/// A window as a compositor's IPC identifies it.
-#[derive(Clone, Copy, Debug)]
-enum Active {
-    /// niri window id: the compositor renders the window itself.
-    Niri(u64),
-    /// Window rectangle in layout coordinates (Hyprland, sway).
-    Rect(Rect4),
-}
-
 fn compositor_ipc() -> bool {
-    (std::env::var_os("NIRI_SOCKET").is_some() && on_path("niri"))
-        || (std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() && on_path("hyprctl"))
+    (std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() && on_path("hyprctl"))
         || (std::env::var_os("SWAYSOCK").is_some() && on_path("swaymsg"))
 }
 
@@ -1097,7 +1095,53 @@ fn json_from(cmd: &str, args: &[&str]) -> Option<serde_json::Value> {
     serde_json::from_slice(&read_from(cmd, args)?).ok()
 }
 
-fn sway_focused(node: &serde_json::Value) -> Option<(bool, Active)> {
+pub(crate) fn is_niri() -> bool {
+    session_is_wayland() && std::env::var_os("NIRI_SOCKET").is_some()
+}
+
+fn picked_niri_id(data: &[u8], own_pid: u32) -> Result<Option<u64>, String> {
+    #[derive(serde::Deserialize)]
+    struct PickedWindow {
+        id: u64,
+        app_id: Option<String>,
+        pid: Option<u32>,
+    }
+    let window: Option<PickedWindow> = serde_json::from_slice(data)
+        .map_err(|e| format!("Resposta inválida do seletor do Niri: {e}"))?;
+    let Some(window) = window else {
+        return Ok(None);
+    };
+    if window.pid == Some(own_pid)
+        || window
+            .app_id
+            .as_deref()
+            .is_some_and(|id| id.eq_ignore_ascii_case(WM_CLASS))
+    {
+        return Err("Selecione uma janela diferente do ZashCapture".into());
+    }
+    Ok(Some(window.id))
+}
+
+/// Wait for the compositor's pointer grab to return the window actually clicked.
+/// Niri reports cancellation as JSON null.
+pub(crate) fn pick_niri_window(with_cursor: bool) -> Result<Option<Shot>, String> {
+    let output = Command::new("niri")
+        .args(["msg", "--json", "pick-window"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("Não foi possível abrir o seletor do Niri: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "O seletor do Niri falhou. Use a captura por região. {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    picked_niri_id(&output.stdout, std::process::id())?
+        .map(|id| niri_window_shot(id, with_cursor))
+        .transpose()
+}
+
+fn sway_focused(node: &serde_json::Value) -> Option<(bool, Rect4)> {
     if node.get("focused").and_then(|f| f.as_bool()) == Some(true) && node.get("pid").is_some() {
         let r = node.get("rect")?;
         let n = |k: &str| r.get(k).and_then(|v| v.as_i64()).map(|v| v as i32);
@@ -1111,7 +1155,7 @@ fn sway_focused(node: &serde_json::Value) -> Option<(bool, Active)> {
             .unwrap_or("");
         return Some((
             app == WM_CLASS,
-            Active::Rect((n("x")?, n("y")?, n("width")?, n("height")?)),
+            (n("x")?, n("y")?, n("width")?, n("height")?),
         ));
     }
     ["nodes", "floating_nodes"]
@@ -1122,12 +1166,7 @@ fn sway_focused(node: &serde_json::Value) -> Option<(bool, Active)> {
 }
 
 /// The window that has the focus right now and whether it is this application.
-fn focused_now() -> Option<(bool, Active)> {
-    if std::env::var_os("NIRI_SOCKET").is_some() && on_path("niri") {
-        let v = json_from("niri", &["msg", "--json", "focused-window"])?;
-        let app = v.get("app_id").and_then(|a| a.as_str()).unwrap_or("");
-        return Some((app == WM_CLASS, Active::Niri(v.get("id")?.as_u64()?)));
-    }
+fn focused_now() -> Option<(bool, Rect4)> {
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() && on_path("hyprctl") {
         let v = json_from("hyprctl", &["-j", "activewindow"])?;
         let pair = |k: &str| {
@@ -1136,10 +1175,7 @@ fn focused_now() -> Option<(bool, Active)> {
         };
         let (at, size) = (pair("at")?, pair("size")?);
         let class = v.get("class").and_then(|c| c.as_str()).unwrap_or("");
-        return Some((
-            class == WM_CLASS,
-            Active::Rect((at.0, at.1, size.0, size.1)),
-        ));
+        return Some((class == WM_CLASS, (at.0, at.1, size.0, size.1)));
     }
     if std::env::var_os("SWAYSOCK").is_some() && on_path("swaymsg") {
         return sway_focused(&json_from("swaymsg", &["-t", "get_tree"])?);
@@ -1147,7 +1183,7 @@ fn focused_now() -> Option<(bool, Active)> {
     None
 }
 
-static LAST_EXTERNAL: Mutex<Option<Active>> = Mutex::new(None);
+static LAST_EXTERNAL: Mutex<Option<Rect4>> = Mutex::new(None);
 
 /// Clicking our toolbar moves the focus to it, so the window to capture is the last other one
 /// that was focused: poll the compositor and remember it.
@@ -1169,7 +1205,7 @@ fn start_focus_tracker() {
 }
 
 /// niri renders the window itself (no screen grab, so it also works when it is off-screen).
-fn niri_window_shot(id: u64) -> Result<Shot, String> {
+fn niri_window_shot(id: u64, with_cursor: bool) -> Result<Shot, String> {
     let path = std::env::temp_dir().join(format!("zashcapture-window-{}.png", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let ok = Command::new("niri")
@@ -1179,6 +1215,8 @@ fn niri_window_shot(id: u64) -> Result<Shot, String> {
             "screenshot-window",
             "--id",
             &id.to_string(),
+            "--show-pointer",
+            if with_cursor { "true" } else { "false" },
             "--path",
         ])
         .arg(&path)
@@ -1188,7 +1226,7 @@ fn niri_window_shot(id: u64) -> Result<Shot, String> {
         .status()
         .is_ok_and(|s| s.success());
     if !ok {
-        return Err("O niri não conseguiu capturar a janela".into());
+        return Err("O niri não conseguiu capturar a janela (ela pode ter sido fechada)".into());
     }
     // the file appears asynchronously; wait until it decodes
     let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -1200,17 +1238,86 @@ fn niri_window_shot(id: u64) -> Result<Shot, String> {
             break Ok(s);
         }
         if std::time::Instant::now() > end {
-            break Err("O niri não entregou a captura da janela".to_string());
+            break Err(
+                "O niri não entregou a captura da janela (ela pode ter sido fechada)".to_string(),
+            );
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
     let _ = std::fs::remove_file(&path);
-    shot
+    let shot = shot?;
+    if shot.rgba.chunks_exact(4).all(|p| p[3] == 255) {
+        return Ok(shot);
+    }
+    // Translucent window (blurred or see-through terminal): take it as it appears on screen,
+    // background included, instead of a transparent image that editors draw as a checkerboard.
+    Ok(capture_virtual(false)
+        .ok()
+        .and_then(|(screen, _)| window_as_on_screen(&shot, &screen))
+        .unwrap_or(shot))
 }
 
-/// Capture of the window the user was working in: asks the compositor on niri, Hyprland and sway
-/// (Wayland has no protocol for it), the X11 window manager otherwise. Note that niri also puts
-/// the picture on the clipboard.
+/// Find where a translucent window sits in a full-screen image. A screen pixel must equal
+/// `window * a + background * (1 - a)` for some background in 0..=255, which bounds each channel;
+/// the offset with the fewest violations over a sample of pixels wins.
+fn locate_window(win: &Shot, screen: &Shot) -> Option<(u32, u32)> {
+    if win.w > screen.w || win.h > screen.h {
+        return None;
+    }
+    let step = ((win.w as usize * win.h as usize) / 600).max(1);
+    // (pixel index, premultiplied colour, slack = 255 - alpha)
+    let mut samples: Vec<(usize, [i32; 3], i32)> = Vec::new();
+    for i in (0..win.w as usize * win.h as usize).step_by(step) {
+        let p = &win.rgba[i * 4..i * 4 + 4];
+        if p[3] < 64 {
+            continue;
+        }
+        let a = p[3] as i32;
+        let lo = |c: u8| c as i32 * a / 255;
+        samples.push((i, [lo(p[0]), lo(p[1]), lo(p[2])], 255 - a));
+    }
+    if samples.len() < 20 {
+        return None;
+    }
+    // the most opaque pixels reject wrong offsets fastest
+    samples.sort_by_key(|s| s.2);
+    let tol = 6;
+    let mut best = samples.len() / 8 + 1;
+    let mut found = None;
+    for oy in 0..=(screen.h - win.h) {
+        for ox in 0..=(screen.w - win.w) {
+            let mut bad = 0;
+            for (i, lo, slack) in &samples {
+                let x = (*i % win.w as usize) as u32 + ox;
+                let y = (*i / win.w as usize) as u32 + oy;
+                let s = &screen.rgba[((y * screen.w + x) * 4) as usize..][..3];
+                if (0..3).any(|c| {
+                    let v = s[c] as i32;
+                    v < lo[c] - tol || v > lo[c] + slack + tol
+                }) {
+                    bad += 1;
+                    if bad >= best {
+                        break;
+                    }
+                }
+            }
+            if bad < best {
+                best = bad;
+                found = Some((ox, oy));
+            }
+        }
+    }
+    found
+}
+
+/// The screen area a translucent window occupies: the window as composited, background included.
+fn window_as_on_screen(win: &Shot, screen: &Shot) -> Option<Shot> {
+    let (ox, oy) = locate_window(win, screen)?;
+    screen.crop(ox as i32, oy as i32, win.w as i32, win.h as i32)
+}
+
+/// Capture the window the user was working in: compositor IPC on Hyprland and sway,
+/// the X11 window manager otherwise. Niri uses the explicit window chooser instead.
 pub fn capture_active_window(
     own: isize,
     last_external: isize,
@@ -1221,10 +1328,8 @@ pub fn capture_active_window(
             Some((false, a)) => Some(a),
             _ => LAST_EXTERNAL.lock().ok().and_then(|l| *l),
         };
-        match target {
-            Some(Active::Niri(id)) => return niri_window_shot(id),
-            Some(Active::Rect(r)) => return capture_rect(r.0, r.1, r.2, r.3, with_cursor),
-            None => {}
+        if let Some(r) = target {
+            return capture_rect(r.0, r.1, r.2, r.3, with_cursor);
         }
     }
     let target = foreground_top_level()
@@ -1236,6 +1341,75 @@ pub fn capture_active_window(
                 .to_string()
         })
         .and_then(|r| capture_rect(r.0, r.1, r.2, r.3, with_cursor))
+}
+
+#[cfg(test)]
+mod niri_window_tests {
+    use super::picked_niri_id;
+
+    #[test]
+    fn picker_distinguishes_cancel_from_the_clicked_window() {
+        assert_eq!(picked_niri_id(b"null\n", 42).unwrap(), None);
+        assert_eq!(
+            picked_niri_id(
+                br#"{"id":18446744073709551615,"title":null,"app_id":null}"#,
+                42
+            )
+            .unwrap(),
+            Some(u64::MAX)
+        );
+    }
+
+    #[test]
+    fn picker_rejects_own_windows_and_invalid_targets() {
+        for data in [
+            br#"{"id":1,"app_id":"ZashCapture","pid":null}"#.as_slice(),
+            br#"{"id":2,"app_id":null,"pid":42}"#.as_slice(),
+            br#"{"title":"No id"}"#.as_slice(),
+            br#"{"id":-1}"#.as_slice(),
+        ] {
+            assert!(picked_niri_id(data, 42).is_err());
+        }
+    }
+
+    #[test]
+    fn translucent_window_is_taken_as_composited_on_screen() {
+        use super::window_as_on_screen;
+        use crate::img::Shot;
+        let mut screen = Shot::new(120, 90);
+        for (i, p) in screen.rgba.chunks_exact_mut(4).enumerate() {
+            let (x, y) = (i % 120, i / 120);
+            p.copy_from_slice(&[(x * 2) as u8, (y * 2 + 10) as u8, ((x ^ y) * 3) as u8, 255]);
+        }
+        let mut win = Shot::new(40, 30);
+        for (i, p) in win.rgba.chunks_exact_mut(4).enumerate() {
+            let (x, y) = (i % 40, i / 40);
+            p.copy_from_slice(&[(x * 5) as u8, (y * 7) as u8, 30, 200]);
+        }
+        // what the compositor shows: the window blended over the background at (37, 21)
+        let background = screen.clone();
+        for (i, p) in win.rgba.chunks_exact(4).enumerate() {
+            let j = (((21 + i / 40) * 120 + 37 + i % 40) * 4) as usize;
+            for c in 0..3 {
+                screen.rgba[j + c] =
+                    ((p[c] as u32 * 200 + background.rgba[j + c] as u32 * 55) / 255) as u8;
+            }
+        }
+        let flat = window_as_on_screen(&win, &screen).expect("window located");
+        for (i, p) in flat.rgba.chunks_exact(4).enumerate() {
+            let j = (((21 + i / 40) * 120 + 37 + i % 40) * 4) as usize;
+            for c in 0..3 {
+                assert!((p[c] as i32 - screen.rgba[j + c] as i32).abs() <= 2);
+            }
+            assert_eq!(p[3], 255);
+        }
+        // a window that is not on screen (covered or elsewhere) is not matched
+        let mut other = screen.clone();
+        for p in other.rgba.chunks_exact_mut(4) {
+            p[..3].copy_from_slice(&[250, 5, 250]);
+        }
+        assert!(window_as_on_screen(&win, &other).is_none());
+    }
 }
 
 // ---------------------------------------------------------------- input

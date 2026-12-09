@@ -63,11 +63,15 @@ Requer bibliotecas de execução de X11 e OpenGL (`libx11`, `libxi`, `libxcursor
 - Ícone e atalho de menu: `packaging/zashcapture.desktop` e `packaging/icons/` (SVG e PNG de 16 a 512 px, em `hicolor`). Instalação manual: copie o `.desktop` para `~/.local/share/applications/` e a pasta `hicolor` para `~/.local/share/icons/`.
 - Configurações em `$XDG_CONFIG_HOME/zashcapture/settings.json`.
 
+No Niri, os dois botões de janela ocultam a barra e abrem o seletor do compositor: clique na janela desejada ou pressione `Esc` para cancelar. A seleção é da janela inteira, não de controles internos. Em sessões Wayland, clique em um submenu da barra para abri-lo e use **Voltar** ou `Esc` para retornar.
+
+Janelas translúcidas capturadas pelo seletor saem com o fundo visível quando estão inteiras na tela. Para recortar uma área qualquer, abra o menu de saída da barra e escolha **Capturar como aparece na tela…**. Arraste sobre a janela para delimitar o recorte. O resultado inclui o fundo e qualquer conteúdo que esteja cobrindo a janela dentro do retângulo.
+
 Lupa, conta-gotas, mira e régua funcionam em qualquer sessão (X11 ou Wayland, qualquer gerenciador de janelas): ao iniciar, congelam uma imagem da tela, abrem em tela cheia na janela principal e medem sobre essa imagem; `Esc` fecha. Não atuam sobre a área de trabalho ao vivo como no Windows.
 
 O ícone de bandeja usa o protocolo StatusNotifierItem (KDE, barras como waybar e noctalia, GNOME com a extensão AppIndicator); o menu é desenhado pela própria barra do sistema. Sem um host desse protocolo não há ícone e “fechar para a bandeja” apenas minimiza.
 
-Outras limitações no Linux (ver `FEATURE_PARITY.md`): gravador de tela e captura rolável exigem sessão X11; atalhos globais no Wayland só funcionam com uma janela X11 em foco; a lista de janelas depende de um gerenciador X11 com EWMH.
+Outras limitações no Linux (ver `FEATURE_PARITY.md`): gravador de tela e captura rolável exigem sessão X11; atalhos globais no Wayland só funcionam com uma janela X11 em foco. Fora do Niri, a seleção de janela/objeto por clique depende da lista de janelas X11.
 
 Para validar sem interação, use `--self-test resultado.json`. Para gerar uma imagem automatizada da barra, use `--screenshot imagem.png`; para inspecionar visualmente as preferências, `--screenshot-settings imagem.png`.
 

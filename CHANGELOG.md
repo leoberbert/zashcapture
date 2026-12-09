@@ -1,7 +1,11 @@
 # Changelog
 
-## Em desenvolvimento
+## 0.2.5
 
+- No Niri, a captura de janela translúcida sai com o fundo visível (sem quadriculado) quando a janela está inteira na tela; coberta ou fora dela, mantém a transparência.
+- O menu de saída oferece **Capturar como aparece na tela…**, que abre a seleção retangular para preservar o fundo visível de janelas translúcidas.
+- No Wayland, os submenus da barra abrem na mesma coluna, sem o retângulo vazio ao lado. A barra é ocultada antes de congelar a tela para seleção.
+- No Niri, os dois botões de captura de janela ocultam a barra e abrem o seletor por clique do compositor. `Esc` cancela. O diálogo Sobre não menciona um sistema operacional exclusivo.
 - Linux/X11: entrar com o ponteiro na barra recém-aberta deixa de gerar um clique falso que podia fechar o aplicativo imediatamente. O atalho do AppImage inicia sem depender de FUSE; o teste do pacote agora também exige que a inicialização normal permaneça aberta.
 - AppImage: `--install-desktop` instala o ícone e o atalho de menu/dock no perfil do usuário, sem root; o CI verifica essa integração no pacote real. A release valida a regressão gráfica e os checksums antes de publicar a tag com AppImage e Windows portátil.
 - UX: controles e títulos com melhor contraste e alvos maiores; configurações agrupadas em um painel central com ações explícitas; editor com comandos adaptados à largura disponível; ferramentas de tela com instruções, indicação de imagem congelada e botão para voltar à barra. Falhas ao copiar cores deixam de ser silenciosas.

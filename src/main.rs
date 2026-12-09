@@ -81,6 +81,7 @@ const ID_CLIPBOARD: u32 = 301;
 const ID_CAPTION: u32 = 302;
 const ID_EDGE: u32 = 303;
 const ID_PREVIEW: u32 = 304;
+const ID_CAPTURE_VISIBLE: u32 = 305;
 const ID_SETTINGS: u32 = 400;
 const ID_HELP: u32 = 401;
 const ID_MAGNIFIER: u32 = 402;
@@ -178,6 +179,9 @@ struct App {
     hotkeys: win::Hotkeys,
     hotkey_rx: Receiver<i32>,
     pending: Option<(Action, f64)>,
+    /// Wait for the compositor to remove the host before freezing the desktop.
+    overlay_start: Option<(SelectKind, Purpose, f64)>,
+    niri_pick: Option<Receiver<Result<Option<Shot>, String>>>,
     scroll_rx: Option<Receiver<Result<scroll::Outcome, String>>>,
     workspace: Workspace,
     recorder: RecorderUi,
@@ -238,6 +242,8 @@ impl App {
             hotkeys,
             hotkey_rx,
             pending: None,
+            overlay_start: None,
+            niri_pick: None,
             scroll_rx: None,
             _tray: tray,
             tray_rx,
@@ -304,15 +310,27 @@ impl App {
         if e & extras::OPEN != 0 {
             v.push((Btn::Open, Icon::Open, "Open File in Editor"));
         }
+        #[cfg(not(windows))]
+        let niri = win::is_niri();
+        #[cfg(windows)]
+        let niri = false;
         v.push((
             Btn::Act(Action::ActiveWindow),
             Icon::Window,
-            "Capture Active Window",
+            if niri {
+                "Escolher janela para capturar"
+            } else {
+                "Capture Active Window"
+            },
         ));
         v.push((
             Btn::Act(Action::WindowObject),
             Icon::Object,
-            "Capture Window / Object",
+            if niri {
+                "Escolher janela com um clique"
+            } else {
+                "Capture Window / Object"
+            },
         ));
         v.push((
             Btn::Act(Action::Rectangle),
@@ -702,6 +720,48 @@ impl App {
         }
     }
 
+    #[cfg(not(windows))]
+    fn choose_niri_window(&mut self, action: Action) {
+        self.remember_toolbar_pos();
+        self.modal = None;
+        win::hide_window(self.hwnd);
+        let (tx, rx) = mpsc::channel();
+        let with_cursor = self.settings.include_cursor;
+        self.niri_pick = Some(rx);
+        self.settings.last_action = Some(action);
+        let _ = self.settings.save();
+        std::thread::spawn(move || {
+            // Allow the compositor to remove the XWayland surface before picking.
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let _ = tx.send(win::pick_niri_window(with_cursor));
+        });
+    }
+
+    fn poll_niri_pick(&mut self, ui: &mut Ui) {
+        let Some(rx) = &self.niri_pick else { return };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("A seleção de janela foi interrompida".into())
+            }
+        };
+        self.niri_pick = None;
+        if let Ok(Some(shot)) = result {
+            self.deliver(shot, ui);
+        } else {
+            if matches!(self.screen, Screen::Toolbar) {
+                self.toolbar_window();
+            } else {
+                self.show_from_tray();
+            }
+            match result {
+                Err(error) => ui.toast(error, true),
+                _ => ui.toast("Seleção cancelada", false),
+            }
+        }
+    }
+
     /// Freeze the screen and run a screen tool on it.
     #[cfg(not(windows))]
     fn begin_tool(&mut self, a: Action, ui: &mut Ui) {
@@ -755,17 +815,39 @@ impl App {
         self.toolbar_window();
     }
 
-    fn begin_overlay(&mut self, kind: SelectKind, purpose: Purpose, ui: &mut Ui) {
+    fn request_overlay(&mut self, kind: SelectKind, purpose: Purpose, ui: &mut Ui) {
         self.remember_toolbar_pos();
+        if cfg!(windows) {
+            self.begin_overlay(kind, purpose, ui);
+        } else {
+            win::hide_window(self.hwnd);
+            self.overlay_start = Some((kind, purpose, get_time() + 0.4));
+        }
+    }
+
+    fn begin_overlay(&mut self, kind: SelectKind, purpose: Purpose, ui: &mut Ui) {
+        let windows = if matches!(kind, SelectKind::Window | SelectKind::Scroll) {
+            win::list_windows(self.hwnd, true)
+        } else {
+            Vec::new()
+        };
+        #[cfg(not(windows))]
+        if kind == SelectKind::Window && windows.is_empty() {
+            if purpose == Purpose::Record {
+                self.open_recorder();
+            } else {
+                self.toolbar_window();
+            }
+            ui.toast(
+                "Nenhuma janela disponível para selecionar. Use a captura por região.",
+                true,
+            );
+            return;
+        }
         match win::capture_virtual(self.settings.include_cursor) {
             Ok((shot, rect)) => {
                 let texture = Texture2D::from_rgba8(shot.w as u16, shot.h as u16, &shot.rgba);
                 texture.set_filter(FilterMode::Linear);
-                let windows = if matches!(kind, SelectKind::Window | SelectKind::Scroll) {
-                    win::list_windows(self.hwnd, true)
-                } else {
-                    Vec::new()
-                };
                 self.screen = Screen::Overlay(Box::new(Overlay {
                     shot,
                     texture,
@@ -784,7 +866,11 @@ impl App {
             }
             Err(e) => {
                 ui.toast(e, true);
-                self.toolbar_window();
+                if purpose == Purpose::Record {
+                    self.open_recorder();
+                } else {
+                    self.toolbar_window();
+                }
             }
         }
     }
@@ -822,7 +908,12 @@ impl App {
                 | Action::Scrolling
                 | Action::Fixed
         );
-        if self.pending.is_some() || self.scroll_rx.is_some() || self.recorder.is_recording() {
+        if self.pending.is_some()
+            || self.overlay_start.is_some()
+            || self.niri_pick.is_some()
+            || self.scroll_rx.is_some()
+            || self.recorder.is_recording()
+        {
             ui.toast("Aguarde ou pressione Esc para cancelar", true);
         } else if capture_kind && self.settings.delay_secs > 0 {
             self.pending = Some((a, get_time() + self.settings.delay_secs as f64));
@@ -832,12 +923,17 @@ impl App {
     }
 
     fn execute_action(&mut self, a: Action, ui: &mut Ui) {
+        #[cfg(not(windows))]
+        if matches!(a, Action::ActiveWindow | Action::WindowObject) && win::is_niri() {
+            self.choose_niri_window(a);
+            return;
+        }
         match a {
-            Action::Rectangle => self.begin_overlay(SelectKind::Rectangle, Purpose::Capture, ui),
-            Action::Freehand => self.begin_overlay(SelectKind::Freehand, Purpose::Capture, ui),
-            Action::WindowObject => self.begin_overlay(SelectKind::Window, Purpose::Capture, ui),
-            Action::Fixed => self.begin_overlay(SelectKind::Fixed, Purpose::Capture, ui),
-            Action::Scrolling => self.begin_overlay(SelectKind::Scroll, Purpose::Capture, ui),
+            Action::Rectangle => self.request_overlay(SelectKind::Rectangle, Purpose::Capture, ui),
+            Action::Freehand => self.request_overlay(SelectKind::Freehand, Purpose::Capture, ui),
+            Action::WindowObject => self.request_overlay(SelectKind::Window, Purpose::Capture, ui),
+            Action::Fixed => self.request_overlay(SelectKind::Fixed, Purpose::Capture, ui),
+            Action::Scrolling => self.request_overlay(SelectKind::Scroll, Purpose::Capture, ui),
             Action::Recorder => self.open_recorder(),
             Action::RepeatLast => {
                 if let Some(s) = self.last_shot.clone() {
@@ -913,9 +1009,9 @@ impl App {
             _ => None,
         };
         match (mode, rect) {
-            (MODE_WINDOW, _) => self.begin_overlay(SelectKind::Window, Purpose::Record, ui),
-            (MODE_RECT, _) => self.begin_overlay(SelectKind::Rectangle, Purpose::Record, ui),
-            (MODE_FIXED, _) => self.begin_overlay(SelectKind::Fixed, Purpose::Record, ui),
+            (MODE_WINDOW, _) => self.request_overlay(SelectKind::Window, Purpose::Record, ui),
+            (MODE_RECT, _) => self.request_overlay(SelectKind::Rectangle, Purpose::Record, ui),
+            (MODE_FIXED, _) => self.request_overlay(SelectKind::Fixed, Purpose::Record, ui),
             (_, Some(r)) => self.start_recording(r, ui),
             (_, None) => ui.toast("Ainda não há região anterior para repetir", true),
         }
@@ -953,7 +1049,11 @@ impl App {
 
     fn output_menu(&self) -> Vec<MenuItem> {
         let s = &self.settings;
-        let mut v = vec![MenuItem::item(0, "Destino:").enabled(false)];
+        let mut v = vec![
+            MenuItem::item(ID_CAPTURE_VISIBLE, "Capturar como aparece na tela…"),
+            MenuItem::sep(),
+            MenuItem::item(0, "Destino:").enabled(false),
+        ];
         for (i, d) in Dest::ALL.iter().enumerate() {
             v.push(MenuItem::item(ID_DEST + i as u32, d.label()).checked(s.dest == *d));
         }
@@ -1016,6 +1116,7 @@ impl App {
                 self.settings.dest = Dest::ALL[(i - ID_DEST) as usize];
             }
             i if (ID_DELAY..=ID_DELAY + 30).contains(&i) => self.settings.delay_secs = i - ID_DELAY,
+            ID_CAPTURE_VISIBLE => return self.action(Action::Rectangle, ui),
             ID_CURSOR => self.settings.include_cursor = !self.settings.include_cursor,
             ID_CLIPBOARD => self.settings.also_clipboard = !self.settings.also_clipboard,
             ID_CAPTION => self.settings.auto_caption = !self.settings.auto_caption,
@@ -1034,7 +1135,7 @@ impl App {
             ID_ABOUT => self.open_message(
                 "Sobre o ZashCapture",
                 &format!(
-                    "ZashCapture {}\nUtilitário de captura, anotação e gravação de tela para Windows.\nConstruído de forma independente; sem código ou arte do aplicativo de referência.",
+                    "ZashCapture {}\nUtilitário de captura, anotação e gravação de tela.\nConstruído de forma independente; sem código ou arte do aplicativo de referência.",
                     env!("CARGO_PKG_VERSION")
                 ),
                 ui,
@@ -1220,6 +1321,12 @@ impl App {
     /// Shows a Rust modal in the toolbar window. Menus sit at `at` (window origin on screen, in
     /// physical pixels); dialogs are centred on the work area.
     fn open_modal(&mut self, modal: Modal<AppTag>, at: Option<(i32, i32)>, ui: &Ui) {
+        #[cfg(not(windows))]
+        let modal = if win::session_is_wayland() {
+            modal.with_single_column()
+        } else {
+            modal
+        };
         let size = modal.size(ui) * ui.scale;
         let (cw, ch) = (size.x.ceil() as i32, size.y.ceil() as i32);
         self.modal = Some(modal);
@@ -1290,7 +1397,11 @@ impl App {
             return;
         };
         self.answer_modal(closed.tag, answer, ui);
-        if self.modal.is_none() && matches!(self.screen, Screen::Toolbar) {
+        if self.modal.is_none()
+            && self.niri_pick.is_none()
+            && self.overlay_start.is_none()
+            && matches!(self.screen, Screen::Toolbar)
+        {
             self.toolbar_window();
         }
     }
@@ -1697,7 +1808,7 @@ impl App {
     }
 }
 
-const HELP_TEXT: &str = "Atalhos globais (configuráveis em Configurações > Atalhos):\n\nShift+PrtSc - janela ativa\nAlt+PrtSc - janela / objeto\nCtrl+PrtSc - região retangular\nCtrl+Shift+PrtSc - região livre\nPrtSc - tela inteira\nCtrl+Alt+PrtSc - janela rolável\nCtrl+Alt+Shift+PrtSc - região fixa\n\nDurante uma captura: clique com o botão direito ou Esc para cancelar.\nF12 abre as configurações.";
+const HELP_TEXT: &str = "Atalhos globais (configuráveis em Configurações > Atalhos):\n\nShift+PrtSc - janela ativa (no niri, abre uma lista para escolher a janela)\nAlt+PrtSc - janela / objeto\nCtrl+PrtSc - região retangular\nCtrl+Shift+PrtSc - região livre\nPrtSc - tela inteira\nCtrl+Alt+PrtSc - janela rolável\nCtrl+Alt+Shift+PrtSc - região fixa\n\nDurante uma captura: clique com o botão direito ou Esc para cancelar.\nF12 abre as configurações.";
 
 // ----------------------------------------------------------------------------------------
 
@@ -1849,6 +1960,9 @@ async fn main() {
                 }
             }
             while let Ok(ev) = app.tray_rx.try_recv() {
+                if app.niri_pick.is_some() {
+                    continue;
+                }
                 match ev {
                     TrayEvent::Toggle => app.toggle_visibility(),
                     TrayEvent::Menu(x, y) => app.open_tray_menu((x, y), &ui),
@@ -1877,11 +1991,38 @@ async fn main() {
         if let Some((action, until)) = app.pending {
             if is_key_pressed(KeyCode::Escape) || win::key_down(0x1B) {
                 app.pending = None;
+                app.toolbar_window();
                 ui.toast("Captura cancelada", false);
             } else if get_time() >= until {
                 app.pending = None;
                 app.execute_action(action, &mut ui);
+                if app.overlay_start.is_none()
+                    && app.niri_pick.is_none()
+                    && matches!(app.screen, Screen::Toolbar)
+                    && !app.hidden
+                {
+                    win::show_window(app.hwnd);
+                }
             }
+        }
+        if let Some((kind, purpose, at)) = app.overlay_start {
+            if is_key_pressed(KeyCode::Escape) || win::key_down(0x1B) {
+                app.overlay_start = None;
+                if purpose == Purpose::Record {
+                    app.open_recorder();
+                } else {
+                    app.toolbar_window();
+                }
+                ui.toast("Captura cancelada", false);
+            } else if get_time() >= at {
+                app.overlay_start = None;
+                app.begin_overlay(kind, purpose, &mut ui);
+            }
+        }
+        app.poll_niri_pick(&mut ui);
+        if app.niri_pick.is_some() {
+            next_frame().await;
+            continue;
         }
         // files dropped on the toolbar open in the editor
         for f in get_dropped_files() {

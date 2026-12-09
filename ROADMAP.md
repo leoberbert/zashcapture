@@ -63,6 +63,7 @@
 - [x] Camada de plataforma X11, captura Wayland (niri/GNOME/wlroots/KDE), clipboard, impressão, fontes e autostart.
 - [x] Lupa, conta-gotas, mira e régua sobre imagem congelada; bandeja StatusNotifierItem; janela ativa por IPC (niri, Hyprland, sway).
 - [x] Ícone do aplicativo (`packaging/icons`) e CI.
+- [x] Selecionar por clique a janela de origem no Niri, ocultar a barra antes da seleção e abrir submenus da barra em uma coluna no Wayland.
 - [ ] Modo ao vivo das ferramentas de tela em X11.
 - [ ] PipeWire e portal de screencast (gravador e captura rolável no Wayland); portal GlobalShortcuts.
 - [ ] Janela ativa em GNOME e KDE; teste em Hyprland, sway, X11 puro, HiDPI e vários monitores.
